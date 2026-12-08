@@ -71,7 +71,7 @@ jobs:
           ref: ${{ env.SOURCE_TAG }}
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.18.1"
           cache: npm
@@ -263,7 +263,7 @@ jobs:
       # `.bin` shim does not survive the artifact round trip — `actions/upload-artifact`
       # excludes hidden directories, and `.bin` is one — so the package's own `bin` target is
       # run through `node` directly, as the other two workflows do.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.18.1"
 

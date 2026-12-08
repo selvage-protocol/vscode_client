@@ -101,7 +101,7 @@ jobs:
 
       # The released-manifest guard reads `package.json` through `node`, so a dispatch needs the
       # runner's Node; nothing is installed with it and no dependency cache is written.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: github.event_name == 'workflow_dispatch'
         with:
           node-version: "24.18.1"
@@ -217,7 +217,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: github.event_name == 'workflow_dispatch'
         with:
           node-version: "24.18.1"
@@ -317,7 +317,7 @@ jobs:
           # its output empty so this falls back to the event's own ref.
           ref: ${{ needs.bump.outputs.sha || github.ref }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.18.1"
           cache: npm
@@ -486,7 +486,7 @@ jobs:
 
       # Node to run the `vsce` entry point downloaded above; nothing is installed with it.
       # It stands ahead of tagging and the Marketplace login so the check below can use it.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.18.1"
 
