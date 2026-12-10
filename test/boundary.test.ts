@@ -17,6 +17,7 @@ import { resolve } from 'node:path';
 const SRC = resolve(import.meta.dirname, '..', 'src');
 const ENGINE_DIR = resolve(SRC, 'engine');
 const BRIDGE_DIR = resolve(SRC, 'bridge');
+const NODE_DIR = resolve(SRC, 'node');
 const PACKAGE = resolve(import.meta.dirname, '..', 'package.json');
 
 /** A quoted module specifier, single or double quoted, as group 2. */
@@ -47,10 +48,13 @@ function exists(dir: string): boolean {
 }
 
 /** Every module of the editor-independent half: the ones a test must be able to reach. */
-function editorIndependentFiles(): string[] {
+function editorIndependentFiles(includeNodeHalf = false): string[] {
   return [
     ...modulesUnder(ENGINE_DIR),
     ...(exists(BRIDGE_DIR) ? modulesUnder(BRIDGE_DIR) : []),
+    // The node half is scanned for editor imports only: it may use Node builtins, which the
+    // declared-packages rule below is not written to allow.
+    ...(includeNodeHalf && exists(NODE_DIR) ? modulesUnder(NODE_DIR) : []),
   ];
 }
 
@@ -96,7 +100,7 @@ function isEditorPackage(specifier: string): boolean {
 const COMPUTED_SPECIFIER = /\b(?:import|require)\s*\(\s*(?!['"])/;
 
 test('the engine and the bridge import no editor API and no editor runtime', () => {
-  const files = editorIndependentFiles();
+  const files = editorIndependentFiles(true);
   assert.ok(files.length >= 12, `expected both halves, found ${files.length} modules`);
   for (const file of files) {
     const source = readFileSync(file, 'utf8');

@@ -855,8 +855,6 @@ test('a listing change publishes the whole tree, and a shorter one is a smaller 
   assert.equal(peer.publishedCount, 3);
 });
 
-// --- the guards a corpus mutation removes -----------------------------------------
-
 /** A `kind = 0` frame carrying a real update, which is document content. */
 async function contentFrame(
   signer: SessionKeypair,

@@ -79,6 +79,21 @@ test('every setting the manifest declares is one the adapter reads', () => {
   }
 });
 
+test('the manifest asks for a VS Code no older than its type definitions', () => {
+  // `vsce` refuses to package when `@types/vscode` needs a newer API than `engines.vscode`
+  // promises, and nothing else checks it (`validateVSCodeTypesCompatibility`).
+  const engines = /^\^?(\d+)\.(\d+)/.exec(manifest.engines?.vscode ?? '');
+  const types = /^(\d+)\.(\d+)/.exec(manifest.devDependencies?.['@types/vscode'] ?? '');
+  assert.ok(engines !== null, `engines.vscode is not a version: ${manifest.engines?.vscode}`);
+  assert.ok(types !== null, '@types/vscode is not pinned to a version');
+  const promised = Number(engines[1]) * 1000 + Number(engines[2]);
+  const required = Number(types[1]) * 1000 + Number(types[2]);
+  assert.ok(
+    required <= promised,
+    `@types/vscode ${manifest.devDependencies?.['@types/vscode']} is newer than engines.vscode ${manifest.engines?.vscode}`,
+  );
+});
+
 test('activation stays lazy: a command starts the extension, a mirror restores it', () => {
   // A command activation event is generated from `contributes.commands` since VS Code
   // 1.74, so the extension starts when a user runs one of its commands and not before. A

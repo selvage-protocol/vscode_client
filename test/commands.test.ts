@@ -376,6 +376,18 @@ test('a clipboard that will not take the invite is said out loud, and the room s
     roomOffer(bundle).includes('Hosting this session') ? roomOffer(bundle) : false,
   );
   assert.match(tooltip, /Hosting this session/);
+
+  // The copy command's own refusal path says so plainly too, with the session standing.
+  await bundle.stub.commands.executeCommand('selvage.copyInvite');
+  const copyWarned = await waitFor('the copy command failure', () =>
+    bundle.stub.registered.warnings.find(
+      (message) => message === 'Selvage: the invite link could not be copied (the clipboard is busy).',
+    ) ?? false,
+  );
+  assert.equal(
+    copyWarned,
+    'Selvage: the invite link could not be copied (the clipboard is busy).',
+  );
 });
 
 test('a host never sees the room id: notices, tooltip and warnings say the room', async (t) => {
@@ -1042,6 +1054,11 @@ test('a name already in force sends no rename, and one over the bound is refused
   );
   assert.equal(refusal, overBound(33));
   assert.equal(bundle.stub.registered.settingWrites.length, 1, 'a refused name was written');
+  assert.equal(
+    bundle.stub.registered.information.filter((message) => message.includes('display name set')).length,
+    1,
+    'a refused name was announced as set',
+  );
   assert.equal(server.renames.length, 0, 'a refused name reached the server');
 });
 

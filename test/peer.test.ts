@@ -1513,8 +1513,6 @@ test('an invite with no fragment, or a value that is not a key, is refused local
   assert.equal(hex(now.roomKey), hex(now.roomKey));
 });
 
-// --- §13.11's census ------------------------------------------------------------
-
 /**
  * A live connection turns the per-frame record off (`relay.ts` does): the record is one entry per
  * frame for the life of the session, and a sender of refused frames grows it at will. The
