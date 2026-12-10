@@ -96,6 +96,56 @@ test('a page link with one room and token still rewrites and joins, an unknown p
   }
 });
 
+test('a generated page link round-trips, and a generated repeat of its room or token is refused', () => {
+  // One deterministic generator, in the shape editing.test.ts uses, so the cases are the same
+  // every run and no new dependency joins the tree for them.
+  let state = 0x5eed >>> 0;
+  const rand = (): number => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789-_';
+  const word = (): string => {
+    let out = '';
+    const length = 1 + Math.floor(rand() * 12);
+    for (let i = 0; i < length; i++) {
+      out += alphabet[Math.floor(rand() * alphabet.length)];
+    }
+    return out;
+  };
+  const hosts = ['example.org', 'edit.example', '127.0.0.1:9999'];
+  for (let i = 0; i < 120; i++) {
+    const room = word();
+    const token = word();
+    const host = hosts[Math.floor(rand() * hosts.length)];
+    const pageScheme = rand() < 0.5 ? 'https' : 'http';
+    const wireScheme = pageScheme === 'https' ? 'wss' : 'ws';
+    const extra = rand() < 0.5 ? '&who=you' : '';
+    const query = `room=${encodeURIComponent(room)}&token=${encodeURIComponent(token)}${extra}`;
+    const page = `${pageScheme}://${host}/?${query}${FRAGMENT}`;
+    const read = parseInvite(wireInvite(page));
+    assert.equal(read.ok, true, `generated page link was refused: ${page}`);
+    if (!read.ok) {
+      continue;
+    }
+    assert.equal(read.invite.room, room, page);
+    assert.equal(read.invite.token, token, page);
+
+    // The bug this pins: the rewrite must not collapse a repeat into its first value, or
+    // parseInvite never sees the repeat it has to refuse.
+    const duplicateName = rand() < 0.5 ? 'room' : 'token';
+    const again = duplicateName === 'room' ? `${room}-again` : `${token}-again`;
+    const dupPage = `${pageScheme}://${host}/?${query}&${duplicateName}=${encodeURIComponent(again)}${FRAGMENT}`;
+    const dupRead = parseInvite(wireInvite(dupPage));
+    assert.ok(!dupRead.ok, `repeated ${duplicateName} was accepted for ${dupPage}`);
+    if (!dupRead.ok) {
+      assert.equal(dupRead.reason, `the invite names \`${duplicateName}\` twice`, dupPage);
+    }
+
+    assert.equal(read.invite.socketUrl, `${wireScheme}://${host}/session?${query}`, page);
+  }
+});
+
 test('joining a page link that repeats the room is refused by name, before any socket', async () => {
   const dialled: string[] = [];
   const factory: WebSocketFactory = (url: string) => {
