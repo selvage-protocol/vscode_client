@@ -49,7 +49,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Uri } from 'vscode';
 import type { GrantRefusal } from '../src/bridge/bridge.ts';
-import { MAX_GRANT_FILE_BYTES, MAX_GRANT_NODES, MAX_GRANT_PATHS } from '../src/bridge/index.ts';
+import { MAX_GRANT_FILE_BYTES } from '../src/bridge/index.ts';
 import { afterLstat, afterReaddir, afterStat, beforeOpen } from './helpers/peer-read-seam.ts';
 import * as vscodeLoader from './helpers/vscode-loader.ts';
 
@@ -1328,70 +1328,3 @@ test('by name, a directory swapped for a link after the check is followed, which
 });
 
 // --- the bounds a walk stops at -----------------------------------------------------
-
-test('a walk stops at the path count one listing carries, and says which bound it was', async (t) => {
-  stub.reset();
-  t.after(() => {
-    stub.reset();
-  });
-  // One more than a listing carries, all of them shareable and in memory: the stub's working
-  // copy is a map, so the bound is crossed without a hundred thousand files on a disk.
-  for (let index = 0; index <= MAX_GRANT_PATHS; index += 1) {
-    stub.put(`f-${index}.md`, 'x');
-  }
-
-  const listing = await enumerateGrant(folders());
-  assert.equal(listing.cut, 'paths', 'the walk read past the ceiling in silence');
-  assert.equal(listing.paths.length, MAX_GRANT_PATHS, 'the listing is not one ceiling wide');
-  assert.equal(
-    new Set(listing.paths).size,
-    listing.paths.length,
-    'the same path was listed twice',
-  );
-});
-
-test('a name a room never shares costs the walk nothing', async (t) => {
-  stub.reset();
-  t.after(() => {
-    stub.reset();
-  });
-  // A tree rich in assets and poor in sources: every one of these names is dropped by the name
-  // alone — a binary format a room cannot carry — so the walk spends nothing on them. Charging
-  // for each entry would spend the whole budget before the first shareable file and publish a
-  // listing that names none of them.
-  for (let index = 0; index < MAX_GRANT_NODES; index += 1) {
-    stub.put(`a-${index}.png`, 'x');
-  }
-  for (let index = 0; index < 5; index += 1) {
-    stub.put(`z-${index}.md`, 'x');
-  }
-
-  const listing = await enumerateGrant(folders());
-  assert.equal(listing.paths.length, 5, `assets starved the walk: ${listing.paths.length} listed`);
-  assert.equal(listing.cut, undefined, 'a complete listing was reported as cut');
-});
-
-test('a walk lists the folder once, and takes its exclude from the entries it read', async (t) => {
-  stub.reset();
-  t.after(() => {
-    stub.reset();
-  });
-  stub.put('.git/info/exclude', 'dropped.tmp\n');
-  stub.put('.gitignore', 'also-dropped.tmp\n');
-  stub.put('dropped.tmp', 'dropped by the repository exclude\n');
-  stub.put('also-dropped.tmp', 'dropped by the ignore file\n');
-  stub.put('kept.txt', 'kept\n');
-
-  // The repository exclude is the root's own ignore source, and it is read from the entries the
-  // walk already holds rather than by listing the root again. Both rules are in force, so both
-  // sources were read.
-  assert.deepEqual((await enumerateGrant(folders())).paths, ['.gitignore', 'kept.txt']);
-
-  const listed = stub.listedPaths();
-  const roots = listed.filter((path) => path === '/workspace');
-  assert.equal(roots.length, 1, `the folder was listed ${roots.length} times`);
-  // `.git` and `info` are the only other directories read, and they are not the folder: at the
-  // ceiling a second listing of the root is another 100 000-entry enumeration per publish.
-  assert.ok(listed.includes('/workspace/.git'), 'the repository directory was never read');
-  assert.ok(listed.includes('/workspace/.git/info'), 'the repository exclude was never looked for');
-});

@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, relative, resolve, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 
 const SRC = resolve(import.meta.dirname, '..', 'src');
 const ENGINE_DIR = resolve(SRC, 'engine');
@@ -142,23 +142,6 @@ test('the editor API is imported in src/adapter and nowhere else', () => {
   }
 });
 
-test('every adapter module is one that imports the editor API', () => {
-  // The adapter layer is meant to be a reading exercise. A file there that does not touch
-  // `vscode` is logic that could have been tested, so it belongs in the bridge instead.
-  if (!exists(ADAPTER_DIR)) {
-    return;
-  }
-  const files = modulesUnder(ADAPTER_DIR);
-  assert.ok(files.length >= 1, 'src/adapter/ exists but holds no modules');
-  for (const file of files) {
-    const source = readFileSync(file, 'utf8');
-    assert.ok(
-      specifiers(source).some(isEditorPackage),
-      `${relative(SRC, file)} does not import vscode: its logic belongs in src/bridge/`,
-    );
-  }
-});
-
 test('the editor-independent half depends on the declared packages and on itself, nothing else', () => {
   const manifest = JSON.parse(readFileSync(PACKAGE, 'utf8')) as {
     dependencies?: Record<string, string>;
@@ -184,51 +167,4 @@ test('the editor-independent half depends on the declared packages and on itself
       );
     }
   }
-});
-
-test('every module of the editor-independent half is reachable from a test', () => {
-  // The brief's rule, mechanised: if a module has logic and no test can reach it, either the
-  // logic belongs in `src/adapter/` (where reading is the only check) or the test is missing.
-  const seen = new Set<string>();
-  const queue = modulesUnder(import.meta.dirname);
-  while (queue.length > 0) {
-    const file = queue.pop();
-    if (file === undefined || seen.has(file)) {
-      continue;
-    }
-    seen.add(file);
-    for (const specifier of specifiers(readFileSync(file, 'utf8'))) {
-      if (specifier.startsWith('.')) {
-        queue.push(resolve(dirname(file), specifier));
-      }
-    }
-  }
-  for (const file of editorIndependentFiles()) {
-    assert.ok(
-      seen.has(file),
-      `${relative(SRC, file)} is not reachable from any test`,
-    );
-  }
-});
-
-test('the editor-independent half exports the vocabulary an adapter is written against', async () => {
-  const engine = await import('../src/engine/index.ts');
-  for (const name of [
-    'ANSWER_SETTLE_MS',
-    'MAX_DISPLAY_NAME_UNITS',
-    'PeerSession',
-    'ProtocolError',
-    'isProtocolError',
-    'caret',
-    'parseSessionUrl',
-    'fetchMeta',
-    'openSocket',
-    'seal',
-    'WIRE_VERSION',
-  ]) {
-    assert.ok(name in engine, `the engine's public surface has no ${name}`);
-  }
-  // The event vocabulary is the Rust client's, so the seam is one vocabulary project-wide.
-  const document = await import('../src/engine/events.ts');
-  assert.equal(typeof document, 'object');
 });

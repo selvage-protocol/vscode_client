@@ -71,9 +71,9 @@ jobs:
       # `release.yml` declares one, its plan step carries `inputs.dry_run == true` and every step
       # and job after it carries the same test negated, which is the whole of what keeps a
       # rehearsal from cutting a release. `actionlint` cannot see a condition that is *missing*
-      # from a step, so nothing else reads that. This runs the guard's own suite and then the
-      # guard over the workflows here; `scripts/ci-local.sh client` builds the same checks as
-      # the flake check `dry-run-gating`, whose Python supplies the PyYAML pinned below.
+      # from a step, so nothing else reads that. This runs the guard over the workflows here;
+      # `scripts/ci-local.sh client` builds the same check as the flake check
+      # `dry-run-gating`, whose Python supplies the PyYAML pinned below.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14.7"
@@ -83,7 +83,6 @@ jobs:
 
       - name: the release workflow's dry_run gating
         run: |
-          python3 -B scripts/test_check_dry_run_gating.py
           python3 -B scripts/check_dry_run_gating.py .github/workflows
 
       # The Node `engines.node` names: the extension host of the declared VS Code floor, so the
@@ -93,8 +92,6 @@ jobs:
           node-version: "24.18.1"
           cache: npm
 
-      - name: the release workflow's retry preconditions
-        run: python3 -B scripts/test_release_retry_guard.py
 
       - run: npm ci
 

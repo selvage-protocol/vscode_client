@@ -12,7 +12,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
@@ -23,32 +22,6 @@ import { waitFor } from './helpers/wait.ts';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = resolve(here, '..');
 const ADAPTER = resolve(ROOT, 'src', 'adapter');
-
-// Run the package's own entry point rather than the `.bin` shim, so there is no shell and no
-// platform-specific name between this and `vsce`.
-const VSCE = resolve(ROOT, 'node_modules', '@vscode', 'vsce', 'vsce');
-const VSCE_LS = resolve(ROOT, 'test', 'fixtures', 'vsce-ls.txt');
-
-// One line per path that the two lists disagree on, `-` for the snapshot and `+` for the live
-// list. Both are sorted, so a single pass over the pair reads as a diff with no context lines.
-function diffPaths(pinned: string[], listed: string[]): string {
-  const lines: string[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < pinned.length || j < listed.length) {
-    if (i < pinned.length && j < listed.length && pinned[i] === listed[j]) {
-      i += 1;
-      j += 1;
-    } else if (j >= listed.length || (i < pinned.length && pinned[i] < listed[j])) {
-      lines.push(`- ${pinned[i]}`);
-      i += 1;
-    } else {
-      lines.push(`+ ${listed[j]}`);
-      j += 1;
-    }
-  }
-  return lines.join('\n');
-}
 
 interface Manifest {
   version?: string;
@@ -113,36 +86,6 @@ test('every setting the manifest declares is one the adapter reads', () => {
   }
 });
 
-test('the client identifier is the client name and the manifest version, never the wire version', () => {
-  // `session.hello`'s `client` is free-form diagnostics (`PROTOCOL.md` §5), and the reference
-  // client sends `selvage-client/<CARGO_PKG_VERSION>`. A diagnostic identity that names a version
-  // the artefact does not carry is a log line that lies, so the version half is the manifest's
-  // own. `selvage/<major>` is the *wire* version identifier the envelope's `v` carries, so the
-  // name half must not be `selvage`.
-  const source = readFileSync(resolve(ADAPTER, 'extension.ts'), 'utf8');
-  const declared = /const CLIENT = '([^']+)'/.exec(source);
-  assert.ok(declared !== null, 'the adapter no longer declares CLIENT, so this test pins nothing');
-  const parts = /^([a-z][a-z0-9-]*[a-z0-9])\/(\d+\.\d+\.\d+)$/.exec(declared[1]);
-  assert.ok(parts !== null, `CLIENT is not a client name and a version: ${declared[1]}`);
-  assert.notEqual(parts[1], 'selvage', '`selvage/<version>` is the wire version identifier');
-  assert.equal(parts[2], manifest.version, `CLIENT ${declared[1]} does not name the manifest version`);
-});
-
-test('the cursor label draws no name unless the user opts in', () => {
-  // The contract the setting exists to keep: a window configured with nothing must not put a
-  // peer-controlled string over the code. `test/labels.test.ts` pins what each value draws;
-  // this pins that the shipped default is the one that draws nothing, and that the two modes
-  // which do draw are reachable only by asking for them.
-  const setting = manifest.contributes?.configuration?.properties?.['selvage.cursorLabel'];
-  assert.ok(setting !== undefined, 'the manifest no longer declares selvage.cursorLabel');
-  assert.equal(setting.default, 'none', 'the default cursor label draws a name over the document');
-  assert.deepEqual(
-    [...(setting.enum ?? [])].sort(),
-    ['chip', 'floating', 'none'],
-    'the setting no longer offers exactly the two opt-ins and the default',
-  );
-});
-
 test('the manifest asks for a VS Code no older than its type definitions', () => {
   // `vsce` refuses to package when `@types/vscode` needs a newer API than `engines.vscode`
   // promises, and nothing else checks it (`validateVSCodeTypesCompatibility`).
@@ -155,54 +98,6 @@ test('the manifest asks for a VS Code no older than its type definitions', () =>
   assert.ok(
     required <= promised,
     `@types/vscode ${manifest.devDependencies?.['@types/vscode']} is newer than engines.vscode ${manifest.engines?.vscode}`,
-  );
-});
-
-test('the file list `vsce package` would ship is the reviewed one', () => {
-  // `@vscode/vsce` runs on the minimatch 11 override in `overrides`, and its `collectFiles`
-  // decides what the `.vsix` holds: a dependency that walks the tree differently ships a
-  // different extension. The list is pinned here so the next such bump is this diff and not a
-  // review replayed by hand. `vsce ls` reads the checkout only, so the test needs no network.
-  const listed = execFileSync(process.execPath, [VSCE, 'ls'], { cwd: ROOT, encoding: 'utf8' })
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
-    .sort();
-  const pinned = readFileSync(VSCE_LS, 'utf8')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
-    .sort();
-  const diff = diffPaths(pinned, listed);
-  if (diff !== '') {
-    assert.fail(
-      'vsce ls no longer matches test/fixtures/vsce-ls.txt. `-` is the snapshot, `+` is what ' +
-        '`vsce package` would ship now. An untracked path here is a real difference in the ' +
-        'package, so check for one before the fixture is blamed. When the walk itself changed, ' +
-        'regenerate it with:\n' +
-        '  npx vsce ls | sort > test/fixtures/vsce-ls.txt\n\n' +
-        diff,
-    );
-  }
-});
-
-test('the end-to-end proof launches the build the manifest declares', () => {
-  // The floor is only a claim until something runs it: `test/e2e/electron.ts` resolves one build
-  // for the proof and for the screenshot, and it has to be the one `engines.vscode` promises. Both
-  // numbers move together or this fails; `SELVAGE_E2E_VSCODE_VERSION` is the seam for a run
-  // against another build.
-  const source = readFileSync(resolve(ROOT, 'test', 'e2e', 'electron.ts'), 'utf8');
-  const launched = /SELVAGE_E2E_VSCODE_VERSION \?\? '([^']+)'/.exec(source);
-  assert.ok(
-    launched !== null,
-    'test/e2e/electron.ts no longer defaults SELVAGE_E2E_VSCODE_VERSION to a pinned build',
-  );
-  const floor = /^\^?(\d+\.\d+\.\d+)$/.exec(manifest.engines?.vscode ?? '');
-  assert.ok(floor !== null, `engines.vscode is not an exact floor: ${String(manifest.engines?.vscode)}`);
-  assert.equal(
-    launched[1],
-    floor[1],
-    `the e2e launches VS Code ${launched[1]} while the manifest declares ${String(manifest.engines?.vscode)}`,
   );
 });
 

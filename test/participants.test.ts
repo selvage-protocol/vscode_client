@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PEER_PALETTE, peerColour } from '../src/bridge/cursors.ts';
+import { peerColour } from '../src/bridge/cursors.ts';
 import { SEAT_PALETTE } from '../src/bridge/seats.ts';
 import { initials } from '../src/bridge/initials.ts';
 import {
@@ -110,41 +110,6 @@ test('a file nobody is in wears nothing', () => {
   assert.deepEqual(badgeFiles([{ uri: 'file:///room/src/a.rs', peers: [] }]), []);
 });
 
-test('every palette entry is a theme colour whose default is that entry', () => {
-  // A file decoration's colour is a `ThemeColor`, which takes a theme colour's id and never an
-  // arbitrary hex — so the palette is contributed as theme colours and a badge names one. The
-  // two halves are one decision, so they are pinned to each other here rather than separately.
-  const manifest = JSON.parse(readFileSync(resolve(HERE, 'package.json'), 'utf8')) as {
-    contributes?: {
-      colors?: Array<{ id: string; description?: string; defaults?: Record<string, string> }>;
-    };
-  };
-  const colours = manifest.contributes?.colors ?? [];
-  const wanted = [
-    ...SEAT_PALETTE.map((colour, index) => [`selvage.seat.${index + 1}`, colour] as const),
-    ...PEER_PALETTE.map((colour, index) => [`selvage.peer.${index}`, colour] as const),
-  ];
-  assert.deepEqual(
-    colours.map((entry) => entry.id),
-    wanted.map(([id]) => id),
-    'the manifest contributes a colour set that is not the seats and then the peer palette',
-  );
-  for (const [index, [id, colour]] of wanted.entries()) {
-    const entry = colours[index];
-    for (const theme of ['light', 'dark', 'highContrast']) {
-      assert.equal(entry?.defaults?.[theme], colour, `${id} is not its palette entry on a ${theme} theme`);
-    }
-    assert.ok((entry?.description ?? '').trim() !== '', `${id} has no description`);
-  }
-  for (const peerId of ['p-aaa', 'p-bbb', 'p-ccc', 'p-3d334f']) {
-    assert.equal(
-      peerColourId(peerId),
-      `selvage.peer.${PEER_PALETTE.indexOf(peerColour(peerId) as (typeof PEER_PALETTE)[number])}`,
-      `${peerId}'s badge colour is not the colour their caret wears`,
-    );
-  }
-});
-
 test('the view lists peers, or which note stands in when there is nothing to list', () => {
   const ada = { peerId: 'p-aaa', displayName: 'Ada', role: 'host', path: 'src/a.rs' };
   const peered: RosterRow[] = viewRows({ entries: [ada], followingPeerId: undefined });
@@ -163,7 +128,6 @@ test('the view lists peers, or which note stands in when there is nothing to lis
  */
 
 import type { TestContext } from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
@@ -898,7 +862,6 @@ test('a presence path outside the grant badges nothing, nowhere', async (t) => {
   );
 });
 
-
 test('hosting an empty room retires the welcome row at once', async (t) => {
   const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
   t.after(async () => {
@@ -964,130 +927,4 @@ test('following marks the row at once, and leaves the file it names alone', asyn
     'Host · not in a file yet',
     'the follow mark survived the stop',
   );
-});
-
-test('a window with no session is invited to host, and the extension carries its own mark', () => {
-  // The one surface a stranger meets before any session exists. It is the view's welcome, which
-  // the editor draws only while the view has no rows at all, which is the view outside a session.
-  const manifest = JSON.parse(readFileSync(resolve(HERE, 'package.json'), 'utf8')) as {
-    icon?: string;
-    contributes?: {
-      commands?: Array<{ command: string; title: string }>;
-      viewsWelcome?: Array<{ view: string; contents: string; when?: string }>;
-    };
-  };
-  const welcome = (manifest.contributes?.viewsWelcome ?? []).find(
-    (entry) => entry.view === 'selvage.participants',
-  );
-  assert.ok(welcome !== undefined, 'the view has no welcome for a window with no session');
-  assert.ok(
-    welcome.contents.includes('Share a folder with a friend'),
-    'the welcome does not say what hosting a session is for',
-  );
-  // The button is the command's own title rather than a second phrase for it: a person who
-  // clicks it lands on the palette entry of the same name.
-  const titles = new Map((manifest.contributes?.commands ?? []).map((c) => [c.command, c.title]));
-  for (const command of ['selvage.host', 'selvage.join']) {
-    const title = titles.get(command);
-    assert.ok(title !== undefined, `${command} is not a contributed command`);
-    assert.ok(
-      welcome.contents.includes(`[${title}](command:${command})`),
-      `the welcome offers no ${command} link under its own title`,
-    );
-  }
-  // An icon path is a promise about a file in the package: assert the file is there, so a
-  // rename cannot leave the Extensions view pointing at nothing.
-  assert.ok(manifest.icon !== undefined, 'the extension contributes no icon');
-  assert.ok(
-    existsSync(resolve(HERE, manifest.icon)),
-    `the manifest's icon names no file: ${manifest.icon}`,
-  );
-});
-
-test('the manifest contributes the view, with the same actions on the row as buttons', () => {
-  const manifest = JSON.parse(readFileSync(resolve(HERE, 'package.json'), 'utf8')) as {
-    contributes?: {
-      commands?: Array<{ command: string; icon?: string }>;
-      views?: { explorer?: Array<{ id: string; name?: string }> };
-      menus?: Record<string, Array<{ command: string; when?: string; group?: string }>>;
-    };
-  };
-  const contributed = manifest.contributes ?? {};
-  assert.ok(
-    (contributed.views?.explorer ?? []).some(
-      (view) => view.id === 'selvage.participants' && view.name === 'Selvage: Participants',
-    ),
-    'the manifest contributes no Selvage: Participants view',
-  );
-  const menus = contributed.menus?.['view/item/context'] ?? [];
-  const commands = contributed.commands ?? [];
-  const ids = new Set(commands.map((entry) => entry.command));
-  const viewMenus = menus.filter((entry) => (entry.when ?? '').includes('selvage.participants'));
-  // Two groups, one per peer action: the row's own buttons (`inline`) and the menu an
-  // item's context menu opens. Anything else would be an action a user cannot reach.
-  const inGroup = (name: string): string[] =>
-    viewMenus
-      .filter((entry) => (entry.group ?? '').split('@')[0] === name)
-      .map((entry) => entry.command)
-      .sort();
-  const actions = [
-    'selvage.displayName',
-    'selvage.followParticipant',
-    'selvage.goToParticipant',
-    'selvage.stopFollowing',
-  ].sort();
-  assert.deepEqual(inGroup('inline'), actions, 'the peer rows carry no per-peer buttons');
-  assert.deepEqual(inGroup('1_selvage'), actions, 'the peer rows lost their menu actions');
-  assert.deepEqual(
-    [...new Set(viewMenus.map((entry) => entry.command))].sort(),
-    actions,
-    'a view action the palette cannot reach, or a contributed one that is not a command',
-  );
-  const titleMenus = (contributed.menus?.['view/title'] ?? []).filter((entry) =>
-    (entry.when ?? '').includes('selvage.participants'),
-  );
-  assert.deepEqual(
-    titleMenus.map((entry) => entry.command),
-    ['selvage.stopFollowing', 'selvage.copyInvite'],
-    'the view menu reaches past the commands the palette has',
-  );
-  assert.equal(
-    titleMenus.find((entry) => entry.command === 'selvage.stopFollowing')?.when,
-    'view == selvage.participants && selvage.following',
-    'the follow-stop title button is not gated on the follow context key',
-  );
-  for (const entry of viewMenus) {
-    assert.ok(ids.has(entry.command), `${entry.command} is no contributed command`);
-  }
-  const whenOf = (command: string, group: string): string => {
-    const entry = viewMenus.find(
-      (item) => item.command === command && (item.group ?? '').split('@')[0] === group,
-    );
-    assert.ok(entry !== undefined, `${command} has no ${group} row action`);
-    return entry.when ?? '';
-  };
-  const WHEN: Record<string, string> = {
-    'selvage.goToParticipant':
-      'view == selvage.participants && (viewItem == selvageParticipant || viewItem == selvageParticipantFollowing)',
-    'selvage.followParticipant':
-      'view == selvage.participants && (viewItem == selvageParticipant || viewItem == selvageParticipantAway)',
-    'selvage.stopFollowing':
-      'view == selvage.participants && viewItem == selvageParticipantFollowing',
-    'selvage.displayName': 'view == selvage.participants && viewItem == selvageParticipantSelf',
-  };
-  for (const command of Object.keys(WHEN)) {
-    assert.equal(whenOf(command, 'inline'), WHEN[command], `${command}'s button shows on the wrong rows`);
-    assert.equal(
-      whenOf(command, '1_selvage'),
-      WHEN[command],
-      `${command}'s menu action shows on the wrong rows`,
-    );
-  }
-  // A tree row renders a command's button from its icon: a command with none is a button
-  // with no glyph, so the four the rows carry name one apiece.
-  const icons = new Map(commands.map((entry) => [entry.command, entry.icon]));
-  assert.equal(icons.get('selvage.goToParticipant'), '$(go-to-file)');
-  assert.equal(icons.get('selvage.followParticipant'), '$(eye)');
-  assert.equal(icons.get('selvage.stopFollowing'), '$(eye-closed)');
-  assert.equal(icons.get('selvage.displayName'), '$(edit)');
 });

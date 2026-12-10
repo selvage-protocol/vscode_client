@@ -12,12 +12,10 @@
 #   package-lock.json         the root `version` and the same key under `packages.""`, which npm
 #                             copies from the manifest
 #   src/adapter/extension.ts  the `CLIENT` string the adapter sends in `session.hello`
-#                             (`specification/PROTOCOL.md` §5), held to the manifest version by
-#                             `test/manifest.test.ts`
+#                             (`specification/PROTOCOL.md` §5)
 #
 # Nothing else here carries it — the README names no release, and the release workflow's `version`
-# input is required with no default — and `test/bump-version.test.ts` holds the file set above, so
-# a fourth home cannot appear without that test failing.
+# input is required with no default.
 #
 # The word is applied to the version `package.json` carries: `patch` moves the last component
 # (0.5.1 -> 0.5.2), `minor` the middle one and zeros the last (0.5.1 -> 0.6.0), and `major` the

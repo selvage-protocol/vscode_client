@@ -2,8 +2,7 @@
  * The document policy: line endings, the smallest change between two texts, and the
  * comparison that stands in for an echo guard.
  *
- * All three are measured rather than chosen (`npm run test:spikes`,
- * `test/spikes/eol.test.ts` and `test/spikes/echo-guard.test.ts`). Two editors with
+ * All three are policy, measured rather than chosen. Two editors with
  * different line endings rewrite each other for ever unless the replica holds LF and the
  * adapter restores the document's own endings on render; a "this edit is mine" flag loses
  * or duplicates an edit depending on when the coalesced change event lands, while comparing
