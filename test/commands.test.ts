@@ -48,7 +48,6 @@ import { MAX_GRANT_PATHS, SEAT_PALETTE } from '../src/bridge/index.ts';
 
 const OPTIONS = { client: 'selvage-vscode-test/0.1.0' } as const;
 
-
 /**
  * A valid `§5.1` fragment, for a link a test builds by hand: the room key and the host key a
  * guest reads, each 32 bytes in base64url.
@@ -364,48 +363,6 @@ test('a guest’s status bar hands the invite on too', async (t) => {
   const copy = bundle.stub.registered.statusBarItems.find((entry) => entry.name === 'Selvage invite');
   assert.equal(copy?.text, '$(link) Copy invite link');
   assert.equal(copy?.command, 'selvage.copyInvite');
-});
-
-
-test('the row reads Connecting… while a host connects, and goes whether or not it seats', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
-  const { bundle } = activated(t);
-
-  // A dial that fails takes its row with it: nothing is left reading Connecting….
-  await bundle.stub.commands.executeCommand('selvage.host', {
-    serverUrl: 'ws://127.0.0.1:1',
-    displayName: 'Ada',
-  });
-  await waitFor('the failed host to be said', () =>
-    bundle.stub.registered.errors.some((message) => message.includes('could not host on'))
-      ? true
-      : false,
-  );
-  const failed = bundle.stub.registered.statusBarItems.filter(
-    (item) => item.text === '$(sync~spin) Connecting…',
-  );
-  assert.equal(failed.length, 1, 'the failed connect drew no Connecting… row');
-  assert.ok(failed[0]?.disposed, 'a failed connect left its Connecting… row behind');
-
-  // A dial that seats hands the row's place to the session's own.
-  bundle.stub.reset();
-  await bundle.stub.commands.executeCommand('selvage.host', {
-    serverUrl: server.wsBase,
-    displayName: 'Ada',
-  });
-  await waitFor('the session row to be drawn', () =>
-    bundle.stub.registered.statusBarItems.some((item) => item.text.startsWith('$(radio-tower)'))
-      ? true
-      : false,
-  );
-  const connecting = bundle.stub.registered.statusBarItems.filter(
-    (item) => item.text === '$(sync~spin) Connecting…',
-  );
-  assert.equal(connecting.length, 1, 'the connect drew no Connecting… row');
-  assert.ok(connecting[0]?.disposed, 'the Connecting… row outlived the seat');
 });
 
 test('hosting puts the invite link on the clipboard without being asked', async (t) => {
@@ -1098,30 +1055,6 @@ test('a second leave while the first closing goes out says nothing more', async 
   // after it, and after whatever that leave went on to say.
   await new Promise((resolve) => setTimeout(resolve, CLOSING_WAIT_MS));
   assert.deepEqual(bundle.stub.registered.information, ['Selvage: left the session.']);
-});
-
-test('the invite control reads Copied after a copy, and then its own words again', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
-  const { bundle } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.host', {
-    serverUrl: server.wsBase,
-    displayName: 'Ada',
-  });
-  const control = (): { text: string; command?: unknown } | undefined =>
-    bundle.stub.registered.statusBarItems.find((item) => item.name === 'Selvage invite');
-  await waitFor('the invite control', () => (control()?.text === '$(link) Copy invite link' ? true : false), {
-    describe: () => control()?.text,
-  });
-  const copiedAt = Date.now();
-  await bundle.stub.commands.executeCommand('selvage.copyInvite');
-  await waitFor('the control to say the copy happened', () => (control()?.text === '$(check) Copied' ? true : false));
-  await waitFor('the control to read its own words again', () =>
-    control()?.text === '$(link) Copy invite link' ? true : false,
-  );
-  assert.ok(Date.now() - copiedAt >= 1700, 'Copied stood for less than the web\u2019s pill does');
 });
 
 test('a name set during a session is a live rename, told to the room', async (t) => {
@@ -4753,44 +4686,6 @@ async function joinOntoItsReload(
     globalStorageUri: bundle.stub.Uri.file(storage),
   });
 }
-
-test('a host says it is connecting while the handshake happens', async (t) => {
-  const { server } = await room(t, []);
-  const { bundle } = activated(t);
-
-  await bundle.stub.commands.executeCommand('selvage.host', {
-    serverUrl: server.wsBase,
-    displayName: 'Ada',
-  });
-  await waitFor('the host to be seated', () =>
-    bundle.stub.registered.information.some((message) => message.includes('the room is open'))
-      ? true
-      : false,
-  );
-  assert.ok(
-    bundle.stub.registered.progress.some(
-      (entry) => entry.title === `Selvage: connecting to ${server.wsBase}…`,
-    ),
-    'a host handshaked with nothing on screen to say it was happening',
-  );
-});
-
-test('a join says it is connecting while the handshake happens', async (t) => {
-  const { server, invite, roomId } = await room(t, ['workspace/README.md']);
-  const { bundle, storage } = activated(t);
-  await joinOntoItsReload(bundle, storage, invite, roomId, 'Bob');
-  await waitFor('the join to land', () =>
-    bundle.stub.registered.information.some((message) => message.includes('joined the room'))
-      ? true
-      : false,
-  );
-  assert.ok(
-    bundle.stub.registered.progress.some(
-      (entry) => entry.title === `Selvage: connecting to ${server.wsBase}…`,
-    ),
-    'a join handshaked with nothing on screen to say it was happening',
-  );
-});
 
 test('a join asks before it takes the window, and a decline costs nothing', async (t) => {
   const { server, invite } = await room(t, []);

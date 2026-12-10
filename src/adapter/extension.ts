@@ -3851,8 +3851,7 @@ export function wireInviteFor(invite: string): string {
 /**
  * The title of the command that lists the room's documents, offered as a button on the join's
  * notice. It is the palette title (§5 of the parity study) verbatim: the button a person clicks
- * and the palette entry behind it name the same thing, and `test/vocabulary.test.ts` pins the
- * title.
+ * and the palette entry behind it name the same thing.
  */
 const OPEN_COMMAND = 'Open a document from the room';
 

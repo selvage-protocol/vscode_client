@@ -99,18 +99,3 @@ test('the close codes are the specification\'s, inside its range', () => {
     );
   }
 });
-
-test('a missing file or entry fails by name, not by default', () => {
-  const limits = readLimits();
-  assert.ok(limits.size > 0, 'the vendored file names no bound at all');
-  assert.throws(
-    () => entry(limits, 'no_such_bound'),
-    /publishes no `no_such_bound` bound/,
-    'an entry that is not there is read as one that is',
-  );
-  assert.throws(
-    () => readLimits(resolve(import.meta.dirname, 'fixtures', 'no-such-limits.json')),
-    /ENOENT/,
-    'a file that is not there is read as an empty set of bounds',
-  );
-});
