@@ -3309,23 +3309,26 @@ async function joinGuestRoom(options: {
   const invite = `${wire}${fragment}`;
   const base = sessionAddress(wire);
   const room = parseSessionUrl(wire)?.join.room ?? 'room';
+  if (storageUri === undefined) {
+    void vscode.window.showErrorMessage(
+      `Selvage: could not join the session: the editor gave this window no storage for the room's files.`,
+    );
+    return;
+  }
+  const openFailed = (error: unknown): void => {
+    void vscode.window.showErrorMessage(
+      `Selvage: could not open the room's folder in this window (${message(error)}); join again.`,
+    );
+  };
   let mirror = options.resume;
   if (mirror === undefined) {
-    if (storageUri === undefined) {
-      void vscode.window.showErrorMessage(
-        `Selvage: could not join the session: the editor gave this window no storage for the room's files.`,
-      );
-      return;
-    }
     // The name given seconds ago crosses the reload in the marker, so the
     // reload's window never asks for it again.
     let fresh: Mirror;
     try {
       fresh = mintMirror(storageUri, room, { invite: options.invite, displayName: options.displayName });
     } catch (error) {
-      void vscode.window.showErrorMessage(
-        `Selvage: could not open the room's folder in this window (${message(error)}); join again.`,
-      );
+      openFailed(error);
       return;
     }
     pruneRoom(storageUri, room, fresh.window);
@@ -3335,18 +3338,10 @@ async function joinGuestRoom(options: {
       });
     } catch (error) {
       fresh.remove();
-      void vscode.window.showErrorMessage(
-        `Selvage: could not open the room's folder in this window (${message(error)}); join again.`,
-      );
+      openFailed(error);
     }
     return;
   } else {
-    if (storageUri === undefined) {
-      void vscode.window.showErrorMessage(
-        `Selvage: could not join the session: the editor gave this window no storage for the room's files.`,
-      );
-      return;
-    }
     // The reload's own mirror: the window is the mirror and nothing else — the join
     // replaces the tree, never adds a second root. Anything else means the reload
     // landed elsewhere, so it runs again rather than joining half a window. The
@@ -3363,9 +3358,7 @@ async function joinGuestRoom(options: {
         });
       } catch (error) {
         resumed.remove();
-        void vscode.window.showErrorMessage(
-          `Selvage: could not open the room's folder in this window (${message(error)}); join again.`,
-        );
+        openFailed(error);
       }
       return;
     }
