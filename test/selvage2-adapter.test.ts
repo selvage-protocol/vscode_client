@@ -29,10 +29,10 @@ import {
   ROOT,
   loadBundle,
   testHostFolder,
-  testStoragePath,
 } from './helpers/bundle.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
 import { FakeServer } from './helpers/fake-server.ts';
+import { activated as activatedWindow } from './helpers/seat.ts';
 import type { FakeServerOptions } from './helpers/fake-server.ts';
 import { waitFor } from './helpers/wait.ts';
 
@@ -82,19 +82,8 @@ function adapterExports(): AdapterExports {
   }
 }
 
-/** The bundle, activated with its own storage, with everything it recorded cleared. */
 function activated(t: TestContext): { bundle: LoadedExtension; storage: string; adapter: AdapterExports } {
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({
-    subscriptions: [],
-    globalState: bundle.stub.globalState,
-    globalStorageUri: bundle.stub.Uri.file(storage),
-  });
-  t.after(() => {
-    bundle.deactivate();
-  });
+  const { bundle, storage } = activatedWindow(t);
   return { bundle, storage, adapter: bundle as unknown as AdapterExports };
 }
 

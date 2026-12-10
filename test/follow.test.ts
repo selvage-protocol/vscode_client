@@ -19,9 +19,10 @@ import { LiveSession } from './helpers/live-session.ts';
 import { sessionUrl } from '../src/engine/urls.ts';
 import { baseOf } from './helpers/base.ts';
 import { SEAT_PALETTE } from '../src/bridge/seats.ts';
-import { landStashedJoin, loadBundle, mirrorWindowDir, testStoragePath, waitForMirrorFiles } from './helpers/bundle.ts';
+import { loadBundle, mirrorWindowDir, waitForMirrorFiles } from './helpers/bundle.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
 import { FakeServer } from './helpers/fake-server.ts';
+import { hostedRoom, joinAs, peerAt, testServer} from './helpers/seat.ts';
 import { options } from './helpers/session.ts';
 import { waitFor } from './helpers/wait.ts';
 
@@ -46,37 +47,13 @@ interface Seat {
 
 /** A room with text in every path, and the bundle joined to it as `Bob`. */
 async function seat(t: TestContext, texts: Record<string, string>): Promise<Seat> {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  const host = await LiveSession.host(
-    server.wsBase,
-    'Ada',
-    options({ baseUrl: server.wsBase, displayName: 'Ada', reconnect: false }),
+  const { server, host, invite, roomId } = await hostedRoom(
+    t,
+    Object.keys(texts),
+    texts,
+    (s) => options({ baseUrl: s.wsBase, displayName: 'Ada', reconnect: false }),
   );
-  for (const [path, text] of Object.entries(texts)) {
-    await host.open(path);
-    host.insert(path, 0, text);
-  }
-  const invite = host.inviteUrl();
-  assert.ok(invite !== undefined, 'the host was given no invite link');
-
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({
-    subscriptions: [],
-    globalState: bundle.stub.globalState,
-    globalStorageUri: bundle.stub.Uri.file(storage),
-  });
-  t.after(() => {
-    bundle.deactivate();
-  });
-  t.after(async () => {
-    await host.disconnect();
-    await server.stop();
-  });
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, host.session().roomId, 'Bob');
-  const roomId = host.session().roomId;
+  const { bundle, storage } = await joinAs(t, invite, roomId);
   const mirrorRoot = mirrorWindowDir(storage, roomId);
   return {
     bundle,
@@ -106,20 +83,15 @@ async function peerIn(
   text: string,
   at: number,
 ): Promise<LiveSession> {
-  const peer = await LiveSession.join(
+  return peerAt(
+    t,
     seat_.invite,
     name,
+    path,
+    text,
+    at,
     options({ baseUrl: seat_.server.wsBase, displayName: name, reconnect: false }),
   );
-  t.after(async () => {
-    await peer.disconnect();
-  });
-  await peer.open(path);
-  await waitFor(`the peer replica to hold ${path}`, () => (peer.text(path) === text ? true : false), {
-    describe: () => peer.text(path),
-  });
-  peer.setSelection(path, { anchor: at, head: at });
-  return peer;
 }
 
 interface FakeEditor {
@@ -942,10 +914,7 @@ test('going to a peer in no document is refused, not landed', async (t) => {
 test('a host jumps to a peer through its own working copy', async (t) => {
   // A host holds no mirror documents: the peer path opens as the window's own file, through
   // the check a read on a peer's behalf goes through rather than a bare join.
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const bundle = loadBundle();
   bundle.stub.reset();
   bundle.activate({ subscriptions: [] });
@@ -1522,10 +1491,7 @@ test('a host jump to a path it does not share is refused without opening', async
   // the check a read on a peer's behalf goes through. A path the grant deliberately leaves
   // out — here `.env`, which no listing ever names — fails that check, with the same sentence
   // a deleted path reports, and opens nothing.
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const bundle = loadBundle();
   bundle.stub.reset();
   bundle.activate({ subscriptions: [] });

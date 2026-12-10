@@ -22,15 +22,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 
-import {
-  landStashedJoin,
-  loadBundle,
-  testStoragePath,
-  waitForMirrorFiles,
-  waitForMirrorGone,
-} from './helpers/bundle.ts';
+import { waitForMirrorFiles, waitForMirrorGone } from './helpers/bundle.ts';
+import { hostedRoom, joinAs } from './helpers/seat.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
-import { FakeServer } from './helpers/fake-server.ts';
 import { waitFor } from './helpers/wait.ts';
 import { LiveSession } from './helpers/live-session.ts';
 
@@ -59,31 +53,8 @@ interface Room {
 
 /** A room a source engine hosts, and a guest window landed on its mirror. */
 async function seated(t: TestContext): Promise<Room> {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
-  const host = await LiveSession.host(server.wsBase, 'Ada', OPTIONS);
-  t.after(async () => {
-    await host.disconnect();
-  });
-  const invite = host.inviteUrl();
-  assert.ok(invite !== undefined, 'the host was given no invite link');
-  const roomId = host.session().roomId;
-
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({
-    subscriptions: [],
-    globalState: bundle.stub.globalState,
-    globalStorageUri: bundle.stub.Uri.file(storage),
-  });
-  t.after(() => {
-    bundle.deactivate();
-  });
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob' });
-  const root = await landStashedJoin(bundle, storage, roomId, 'Bob');
+  const { host, invite, roomId } = await hostedRoom(t, [], {}, () => OPTIONS);
+  const { bundle, storage, root } = await joinAs(t, invite, roomId);
   return { host, bundle, storage, roomId, root };
 }
 

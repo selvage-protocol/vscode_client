@@ -17,9 +17,10 @@ import type { TestContext } from 'node:test';
 import { badgeSvg, onePerLine } from '../src/adapter/gutter.ts';
 import { SEAT_PALETTE } from '../src/bridge/index.ts';
 import { LiveSession } from './helpers/live-session.ts';
-import { landStashedJoin, loadBundle, mirrorWindowDir, testStoragePath, waitForMirrorFiles } from './helpers/bundle.ts';
+import { mirrorWindowDir, waitForMirrorFiles } from './helpers/bundle.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
 import { FakeServer } from './helpers/fake-server.ts';
+import { hostedRoom, joinAs } from './helpers/seat.ts';
 import { waitFor } from './helpers/wait.ts';
 
 const OPTIONS = { client: 'selvage-vscode-test/0.1.0' } as const;
@@ -90,42 +91,10 @@ async function room(
   t: TestContext,
   paths: string[],
 ): Promise<{ server: FakeServer; host: LiveSession; invite: string }> {
-  // The wire's clocks are the server's to advertise, and a test that waits on a hold or a
-  // caret needs them short: §13.7 renews a held set on the renewal clock, so the suite runs
-  // on a sub-second one rather than the fifteen seconds a deployed server would state.
-  const server = await FakeServer.start({
-    keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 },
-  });
-  t.after(async () => {
-    await server.stop();
-  });
-  const host = await LiveSession.host(server.wsBase, 'Ada', OPTIONS);
-  t.after(async () => {
-    await host.disconnect();
-  });
-  for (const path of paths) {
-    await host.open(path);
-  }
-  const invite = host.inviteUrl();
-  assert.ok(invite !== undefined, 'the host was given no invite link');
+  const { server, host, invite } = await hostedRoom(t, paths, {}, () => OPTIONS);
   return { server, host, invite };
 }
 
-/** The bundle, activated with its own storage, with its recorded state cleared. */
-function activated(t: TestContext): { bundle: LoadedExtension; storage: string } {
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({
-    subscriptions: [],
-    globalState: bundle.stub.globalState,
-    globalStorageUri: bundle.stub.Uri.file(storage),
-  });
-  t.after(() => {
-    bundle.deactivate();
-  });
-  return { bundle, storage };
-}
 
 /** A guest seated in `bundle`, waiting for the room to name it, with its storage. */
 async function seat(
@@ -133,9 +102,7 @@ async function seat(
   invite: string,
   roomId: string,
 ): Promise<{ bundle: LoadedExtension; storage: string }> {
-  const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  const { bundle, storage } = await joinAs(t, invite, roomId);
   return { bundle, storage };
 }
 

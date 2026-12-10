@@ -38,6 +38,7 @@ import {
 } from './helpers/bundle.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
 import { FakeServer } from './helpers/fake-server.ts';
+import { activated, hostedRoom, joinAs, type HostedRoom, testServer, joinGuest } from './helpers/seat.ts';
 import { waitFor } from './helpers/wait.ts';
 import { LiveSession } from './helpers/live-session.ts';
 import { parseSessionUrl, sessionUrl } from '../src/engine/index.ts';
@@ -115,31 +116,10 @@ function roomOffer(bundle: LoadedExtension): string {
 }
 
 /** A server with a room, minted by a source engine, and its invite. */
-async function room(
-  t: TestContext,
-  paths: string[],
-): Promise<{ server: FakeServer; host: LiveSession; invite: string; roomId: string }> {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
-  const host = await LiveSession.host(server.wsBase, 'Ada', OPTIONS);
-  t.after(async () => {
-    await host.disconnect();
-  });
-  for (const path of paths) {
-    await host.open(path);
-  }
-  const invite = host.inviteUrl();
-  assert.ok(invite !== undefined, 'the host was given no invite link');
-  return { server, host, invite, roomId: host.session().roomId };
+async function room(t: TestContext, paths: string[]): Promise<HostedRoom> {
+  return hostedRoom(t, paths, {}, () => OPTIONS);
 }
 
-/**
- * The bundle, activated, with its recorded state cleared. Every activation carries its
- * own storage directory: a guest join mints exactly one mirror under it, which the test
- * reads back through `mirrorFileUri` and `waitForMirrorFiles`.
- */
 type StatusItem = LoadedExtension['stub']['registered']['statusBarItems'][number];
 
 /** The status item that copies the invite. Taken before a `reset`, which forgets the items. */
@@ -159,16 +139,6 @@ async function copiedByControl(bundle: LoadedExtension, control = inviteControl(
   );
 }
 
-function activated(t: TestContext): { bundle: LoadedExtension; storage: string } {
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({ subscriptions: [], globalState: bundle.stub.globalState, globalStorageUri: bundle.stub.Uri.file(storage) });
-  t.after(() => {
-    bundle.deactivate();
-  });
-  return { bundle, storage };
-}
 
 /**
  * The progress notices that are a fetch's own. The join and the host say they are connecting
@@ -195,17 +165,12 @@ async function guest(
   roomId: string;
 }> {
   const { server, invite, roomId } = await room(t, paths);
-  const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  const { bundle, storage } = await joinAs(t, invite, roomId);
   return { bundle, storage, server, invite, roomId };
 }
 
 test('hosting while hosting copies the invite rather than minting a room', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
 
   const hostArgs = { serverUrl: server.wsBase, displayName: 'Ada' };
@@ -238,10 +203,7 @@ test('hosting while hosting copies the invite rather than minting a room', async
 });
 
 test('hosting with no folder open is refused: a room from it would share nothing', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   // No folder open, as an untitled window has none: the room would grant no folder and
   // share no document under one, so a guest would reload their own window onto nothing.
@@ -272,10 +234,7 @@ test('hosting with no folder open is refused: a room from it would share nothing
 });
 
 test('the copy command says where the invite went, and a window with none is told why', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
 
   // Nothing has minted a room in this window, so there is no invite to put anywhere.
@@ -366,10 +325,7 @@ test('a guest’s status bar hands the invite on too', async (t) => {
 });
 
 test('hosting puts the invite link on the clipboard without being asked', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
 
   // No reply to any button: the notice confirms a copy that already happened, rather
@@ -399,10 +355,7 @@ test('hosting puts the invite link on the clipboard without being asked', async 
 });
 
 test('a clipboard that will not take the invite is said out loud, and the room stands', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   bundle.stub.registered.clipboardWriteThrows = 'the clipboard is busy';
 
@@ -427,10 +380,7 @@ test('a clipboard that will not take the invite is said out loud, and the room s
 });
 
 test('a host never sees the room id: notices, tooltip and warnings say the room', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   await bundle.stub.commands.executeCommand('selvage.host', {
     serverUrl: server.wsBase,
@@ -525,8 +475,7 @@ test('a guest drops into the room\'s only document with no input', async (t) => 
 test('a guest lands in the room\'s first document, even one that arrives after the join', async (t) => {
   const { host, invite, roomId } = await room(t, []);
   const { bundle, storage: landingStorage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, landingStorage, roomId, 'Bob');
+  await joinGuest(bundle, landingStorage, invite, roomId);
   const joined = bundle.stub.registered.information.find((message) => message.includes('joined the room')) ?? false;
   assert.equal(joined, `Selvage: joined the room. No one has a file open yet.`);
   assert.deepEqual(bundle.stub.registered.shown, [], 'an empty room put something in the window');
@@ -562,8 +511,7 @@ test('a guest lands in the room\'s first document, even one that arrives after t
 test('selvage.openOnJoin off keeps a join from taking the window', async (t) => {
   const { host, invite, roomId } = await room(t, ['workspace/README.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   const joined = bundle.stub.registered.information.find((message) => message.includes('joined the room')) ?? false;
   assert.equal(joined, `Selvage: joined the room.`);
 
@@ -581,10 +529,7 @@ test('selvage.openOnJoin off keeps a join from taking the window', async (t) => 
 });
 
 test('a host with a file open is not handed a second, virtual copy of it', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   // A host's open files are the room's, and it already has them in front of it. The stub answers
   // a workspace folder for the seeded file, which is what makes the adapter share it at all.
@@ -637,8 +582,7 @@ test('the open command refuses outside a session and in a room with nothing in i
 
   const { invite } = await room(t, []);
   bundle.stub.reset();
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomOf(invite), 'Bob');
+  await joinGuest(bundle, storage, invite, roomOf(invite));
 
   bundle.stub.reset();
   await bundle.stub.commands.executeCommand('selvage.openDocument');
@@ -652,10 +596,7 @@ test('the open command refuses outside a session and in a room with nothing in i
 test('open while hosting says the host\'s own files are the room\'s', async (t) => {
   // The one moment this client refuses with words of its own: a host has no mirror to open,
   // and the room's set is the host's own open files.
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   await bundle.stub.commands.executeCommand('selvage.host', {
     serverUrl: server.wsBase,
@@ -763,10 +704,7 @@ test('a refused address costs a guest no session', async (t) => {
 });
 
 test('joining while hosting asks before ending the room', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   await bundle.stub.commands.executeCommand('selvage.host', {
     serverUrl: server.wsBase,
@@ -889,10 +827,7 @@ test('leaving says so, and a window that is Not in a session is told that instea
 });
 
 test('a host is asked before leaving ends the room, and a guest is not', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   await bundle.stub.commands.executeCommand('selvage.host', {
     serverUrl: server.wsBase,
@@ -1131,10 +1066,7 @@ test('a name over the bound is refused with both counts and never written', asyn
 });
 
 test('an over-long name never reaches the server', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
 
   await bundle.stub.commands.executeCommand('selvage.host', {
@@ -1153,10 +1085,7 @@ test('an over-long name never reaches the server', async (t) => {
 });
 
 test('the setting is checked before it is sent, and the question asks for a shorter name', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   // A hand-edited settings.json, which no command here would write: this is the path a
   // settings UI takes, and the client has to catch it before the handshake.
@@ -1201,10 +1130,7 @@ test('the setting is checked before it is sent, and the question asks for a shor
  * and a session a join in the window that comes next reads as one it is already in.
  */
 test('a host connect that outlives its window gives the seat back', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
 
   // The folder is walked before the mint, so holding the first read holds the connect
@@ -1235,10 +1161,7 @@ test('a host connect that outlives its window gives the seat back', async (t) =>
 });
 
 test('the peers command refuses outside a session and lists you alone in an empty room', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
 
   await bundle.stub.commands.executeCommand('selvage.peers');
@@ -1283,8 +1206,7 @@ function faceOf(row: PeerRow): string {
 test('the peers command lists the room in the colours the carets are drawn in', async (t) => {
   const { host, invite } = await room(t, ['workspace/README.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomOf(invite), 'Bob');
+  await joinGuest(bundle, storage, invite, roomOf(invite));
   // Published after the guest is seated: awareness converges peer to peer through a relay
   // that forgets, so a state sent before the guest arrived was forwarded to nobody.
   await host.setSelection('workspace/README.md', { anchor: 0, head: 0 });
@@ -1348,10 +1270,7 @@ async function inviteOf(bundle: LoadedExtension): Promise<string> {
 }
 
 test('a host publishes the listing of the folder it was invited on', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   bundle.stub.put('README.md', 'the readme\n');
   bundle.stub.put('src/main.rs', 'fn main() {}\n');
@@ -1445,10 +1364,7 @@ async function deletionRoom(
   peer: LiveSession;
   observed: () => unknown;
 }> {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   const folder = testHostFolder(bundle, t);
   const files = new Map<string, HostFile>();
@@ -1750,10 +1666,7 @@ test('recreating one child of a deleted host directory leaves its absent sibling
 });
 
 test('a folder larger than one listing carries is said to the host, once', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   // One path more than a listing carries, seeded in the window's own working copy: the stub's
   // folder is a map rather than a disk, so the bound is crossed without a hundred thousand files
@@ -1803,10 +1716,7 @@ test('a folder larger than one listing carries is said to the host, once', async
 });
 
 test('a symbolic link to a directory is not listed, and nothing behind it is served', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   const folder = testHostFolder(bundle, t);
   folder.put('README.md', 'the readme\n');
@@ -1855,8 +1765,7 @@ test("the mirror is the room's listing, as files", async (t) => {
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['README.md', 'src/deep/nested.rs', 'src/main.rs']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  await joinGuest(bundle, storage, invite, roomId);
 
   // The room's shape on disk: one file per listed path, with the directories on the way.
   await waitForMirrorFiles(storage, roomId, ['README.md', 'src/deep/nested.rs', 'src/main.rs']);
@@ -1877,8 +1786,7 @@ test('the open command offers the grant, not only what the room has open', async
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['README.md', 'src/deep/nested.rs']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  await joinGuest(bundle, storage, invite, roomId);
   await waitForMirrorFiles(storage, roomId, ['README.md', 'src/deep/nested.rs']);
 
   await bundle.stub.commands.executeCommand('selvage.openDocument');
@@ -1893,10 +1801,7 @@ test('the open command offers the grant, not only what the room has open', async
 });
 
 test('the folder a session shares is the one it was invited on, not the window it has now', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   bundle.stub.put('README.md', 'shared\n');
   bundle.stub.put('inside.md', 'still shared\n');
@@ -1931,10 +1836,7 @@ test('the folder a session shares is the one it was invited on, not the window i
 });
 
 test('a host names deletion when the room asks for a file it removed', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   const folder = testHostFolder(bundle, t);
   folder.put('doomed.txt', 'was here\n');
@@ -1967,10 +1869,7 @@ test('a host names deletion when the room asks for a file it removed', async (t)
 });
 
 test('a host refuses a zip the room asks for as a binary file, never as a deletion', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   const folder = testHostFolder(bundle, t);
   // A zip as it is on disk: a local file header, whose first bytes carry a NUL. A listing
@@ -2007,8 +1906,7 @@ test('a stale openDocument path that left the listing is refused, not silently d
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['doomed.txt']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  await joinGuest(bundle, storage, invite, roomId);
   await waitForMirrorFiles(storage, roomId, ['doomed.txt']);
 
   // The host takes the path out of the listing while a caller still names it. The
@@ -2246,10 +2144,7 @@ test('a path the room drops is offered again once a listing names it', async (t)
 });
 
 test('the status tooltip names the session but never the room id or the invite token', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   await bundle.stub.commands.executeCommand('selvage.host', {
     serverUrl: server.wsBase,
@@ -2732,10 +2627,7 @@ test('the change-server command reports the address in force and offers to chang
 });
 
 test('the typed name is remembered across windows, and hosting skips the question', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const first = freshBundle();
   first.stub.reset();
   first.stub.configure({ serverUrl: 'ws://127.0.0.1:1' });
@@ -2775,10 +2667,7 @@ test('the typed name is remembered across windows, and hosting skips the questio
 });
 
 test('the first run asks for the name once, then never again', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const bundle = freshBundle();
   bundle.stub.reset();
   bundle.activate({ subscriptions: [], globalState: bundle.stub.globalState });
@@ -2820,10 +2709,7 @@ test('the first run asks for the name once, then never again', async (t) => {
 });
 
 test('an explicit name beats the remembered name, and is what is remembered next', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const bundle = freshBundle();
   bundle.stub.reset();
   await bundle.stub.globalState.update('selvage.lastDisplayName', 'Remembered');
@@ -2847,10 +2733,7 @@ test('an explicit name beats the remembered name, and is what is remembered next
 });
 
 test('a configured name beats the remembered name', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const bundle = freshBundle();
   bundle.stub.reset();
   await bundle.stub.globalState.update('selvage.lastDisplayName', 'Remembered');
@@ -3217,10 +3100,7 @@ test('fetch outside a session says to join first', async (t) => {
 });
 
 test('fetch while hosting says the disk already holds what a mirror would', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   await bundle.stub.commands.executeCommand('selvage.host', {
     serverUrl: server.wsBase,
@@ -3255,8 +3135,7 @@ test('fetch with a trailing slash names the directory', async (t) => {
   await host.grant(['notes/a.md']);
   const { bundle, storage } = activated(t);
   // No landing: the fetch's own hold is what must pull the content, not the join's.
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['notes/a.md']);
   // The slash is stripped before the prefix match: without it the directory misses the
   // listing and the fetch reports no match. The hold runs detached; the host publishes
@@ -3285,8 +3164,7 @@ test('fetch refuses a listing past what one fetch holds', async (t) => {
   const paths = Array.from({ length: 101 }, (_, index) => `dir/file${index}.md`);
   await host.grant(paths);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   // The mirror materialises from the grant report, so every file on disk proves the
   // guest sees the whole listing the refusal counts.
   await waitForMirrorFiles(storage, roomId, paths);
@@ -3315,8 +3193,7 @@ test('fetch holds one listed path and says what it fetched', async (t) => {
   await host.grant(['notes/a.md']);
   const { bundle, storage } = activated(t);
   // No landing: the fetch's own hold is what must pull the content, not the join's.
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['notes/a.md']);
   // The hold runs detached; the host publishes while it waits, as a slow host does.
   await bundle.stub.commands.executeCommand('selvage.fetch', { path: 'notes/a.md' });
@@ -3359,8 +3236,7 @@ test('fetch of a path the window already holds resolves without asking again', a
   await host.open('notes/a.md');
   host.insert('notes/a.md', 0, 'already here\n');
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['notes/a.md']);
   const holder = { text: '' };
   bundle.stub.registered.applyEditImpl = async (edit: unknown) => {
@@ -3419,8 +3295,7 @@ test('fetch of a directory holds every listed path under it', async (t) => {
   await host.grant(['notes/a.md', 'notes/b.md', 'other.md']);
   const { bundle, storage } = activated(t);
   // No landing: the fetch's own holds are what must pull the content, not the join's.
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['notes/a.md', 'notes/b.md', 'other.md']);
   // One path at a time: the second hold starts once the first has landed.
   await bundle.stub.commands.executeCommand('selvage.fetch', { path: 'notes' });
@@ -3462,8 +3337,7 @@ test('fetch refuses a name the listing never held', async (t) => {
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['a.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  await joinGuest(bundle, storage, invite, roomId);
   await waitForMirrorFiles(storage, roomId, ['a.md']);
   await bundle.stub.commands.executeCommand('selvage.fetch', { path: 'missing.md' });
   const refusal = await waitFor('the miss to be refused', () =>
@@ -3481,8 +3355,7 @@ test('fetch of a path that left the listing reports the reason', async (t) => {
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['doomed.txt']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  await joinGuest(bundle, storage, invite, roomId);
   await waitForMirrorFiles(storage, roomId, ['doomed.txt']);
   await host.grant([]);
   await waitForMirrorGone(storage, roomId, ['doomed.txt']);
@@ -3503,8 +3376,7 @@ test('fetch without a path offers the listing to pick from', async (t) => {
   await host.grant(['picked.md']);
   const { bundle, storage } = activated(t);
   // No landing: the fetch's own hold is what must pull the content, not the join's.
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['picked.md']);
   bundle.stub.registered.quickPickReply = 'picked.md';
   await bundle.stub.commands.executeCommand('selvage.fetch');
@@ -3610,10 +3482,7 @@ test('a join reloads the window onto the mirror, never a second root beside it',
 });
 
 test('host, leave, join: the first join lands', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle, storage } = activated(t);
   await bundle.stub.commands.executeCommand('selvage.host', {
     serverUrl: server.wsBase,
@@ -3639,8 +3508,7 @@ test('host, leave, join: the first join lands', async (t) => {
   assert.ok(invite !== undefined, 'the second room minted no invite');
   const roomId = roomOf(invite);
   bundle.stub.reset();
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  await joinGuest(bundle, storage, invite, roomId);
 });
 
 test('the stashed name joins without a second question', async (t) => {
@@ -4012,8 +3880,7 @@ test('leaving closes the room tabs, the folder, and the directory', async (t) =>
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['notes/a.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  await joinGuest(bundle, storage, invite, roomId);
   await waitForMirrorFiles(storage, roomId, ['notes/a.md']);
   const root = mirrorWindowDir(storage, roomId);
   // One tab in the room, one outside it: only the room's closes.
@@ -4040,8 +3907,7 @@ test('leaving a window that is only the room deletes before removing the folder'
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['notes/a.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  await joinGuest(bundle, storage, invite, roomId);
   await waitForMirrorFiles(storage, roomId, ['notes/a.md']);
   const root = mirrorWindowDir(storage, roomId);
   // The window narrowed to the room: removing its only folder reloads it, so the
@@ -4070,8 +3936,7 @@ test('opening a file the room does not list says so once and shares nothing', as
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['a.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['a.md']);
 
   // A tool's file in the mirror: opened twice, said once, and never shared — the room's
@@ -4129,8 +3994,7 @@ test('a document the room opens joins even with no listing at all', async (t) =>
   const { host, invite } = await room(t, []);
   const roomId = roomOf(invite);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   const holder = { text: '' };
   const document = mirrorDocument(bundle, storage, roomId, 'late.md', holder);
   bundle.stub.registered.textDocuments.push(document);
@@ -4412,10 +4276,7 @@ test('a link planted in the mirror does not decide a held path with no file', as
 });
 
 test('a window with no mirror serves nothing at the `selvage:` address', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   // This window is the host and its folder names nothing, so the room's hold on the guest's path
   // is the only thing that names it: `heldWithoutFile`'s own shape, in a window with no mirror.
@@ -4521,8 +4382,7 @@ test('saving a file the room does not list says so once', async (t) => {
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['a.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['a.md']);
 
   // The editor writes the file itself, and the client says afterwards that the save is
@@ -4563,8 +4423,7 @@ test('a listing the mirror cannot hold is said out loud', async (t) => {
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['.selvage-mirror.json', 'a.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   const said = await waitFor('the refused listing to be reported', () =>
     bundle.stub.registered.warnings.find((message) => message.includes('could not be written to disk')) ??
     false,
@@ -4596,8 +4455,7 @@ test('fetch offers the whole listing first and confirms before holding it', asyn
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['a.md', 'notes/b.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['a.md', 'notes/b.md']);
 
   // The picker's first row is the whole listing; choosing it asks what the yes means.
@@ -4635,8 +4493,7 @@ test('a whole-listing fetch dismissed at the confirm holds nothing', async (t) =
   const { host, invite, roomId } = await room(t, []);
   await host.grant(['a.md']);
   const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob', { openOnJoin: false });
+  await joinGuest(bundle, storage, invite, roomId, { openOnJoin: false });
   await waitForMirrorFiles(storage, roomId, ['a.md']);
 
   // The row is chosen and the confirm dismissed: no hold, no wait, no report.
@@ -4722,10 +4579,7 @@ test('a join asks before it takes the window, and a decline costs nothing', asyn
 });
 
 test('a host that changes its mind about the window keeps the room it was hosting', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   await bundle.stub.commands.executeCommand('selvage.host', {
     serverUrl: server.wsBase,
@@ -4850,10 +4704,7 @@ test("the reload's own resume never asks about the window it already replaced", 
 });
 
 test('a join refused with a code this client names no sentence for keeps the server’s words, without the code', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   server.helloRefusal = { code: 'bad_params', message: 'a display_name is required' };
   const { bundle, storage } = activated(t);
   await joinOntoItsReload(bundle, storage, `${sessionUrl(server.wsBase, 'r', 't')}${KEYS}`, 'r', 'Bob');
@@ -4866,10 +4717,7 @@ test('a join refused with a code this client names no sentence for keeps the ser
 });
 
 test('a join refused at the server’s cap reads the 1013 close, not its wording', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   // §2.1: at the connection cap the upgrade is answered and the socket closed 1013, with no
   // `session.error` — the reason is the server's own words, and a client reads the number.
   server.refuseFull = { after: server.acceptedConnections, code: 1013, reason: 'capacity reached' };
@@ -4887,10 +4735,7 @@ test('a join refused at the server’s cap reads the 1013 close, not its wording
 });
 
 test('a join refused with the server-full code says so, never the raw message', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   // The reference server's own refusal for a mint past its room cap (`session.rs`), whose
   // wording does not name it "server full" — only the code says which capacity ran out.
   server.helloRefusal = { code: 'x.server_full', message: 'the server holds at most 1024 rooms' };
@@ -4908,10 +4753,7 @@ test('a join refused with the server-full code says so, never the raw message', 
 });
 
 test('a join refused for a room that is gone says it once', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   // The reference server's own words for this code are the sentence itself, so the client
   // omits its parenthetical rather than repeating them.
   server.helloRefusal = { code: 'room_gone', message: 'the room is gone' };
@@ -4926,10 +4768,7 @@ test('a join refused for a room that is gone says it once', async (t) => {
 });
 
 test('a refused join says what happened, without the room id or a wire word', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   // The reference server's own refusals, verbatim (`crates/selvaged/src/net/session.rs`): an
   // unknown room names the id in its message, and a bad token says "room token".
   server.helloRefusal = { code: 'room_unknown', message: 'no such room: 5f0fd9c1b2' };
@@ -4947,10 +4786,7 @@ test('a refused join says what happened, without the room id or a wire word', as
 });
 
 test('a join refused for its token says the invite is out of date, not "room token"', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   server.helloRefusal = { code: 'token_invalid', message: 'invalid room token' };
   const { bundle, storage } = activated(t);
   await joinOntoItsReload(bundle, storage, `${sessionUrl(server.wsBase, 'r', 'stale')}${KEYS}`, 'r', 'Bob');
@@ -4966,10 +4802,7 @@ test('a join refused for its token says the invite is out of date, not "room tok
 });
 
 test('a full room is a sentence, never the wire code that refused it', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   // A room at its cap, refused with the code this server invents for it (`x.room_full`).
   server.helloRefusal = { code: 'x.room_full', message: 'the room seats no more peers' };
   const { bundle, storage } = activated(t);
@@ -5051,10 +4884,7 @@ test('the join notice offers the room’s other documents as a button', async (t
 });
 
 test('the host notice can put the invite on the clipboard again', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const { bundle } = activated(t);
   bundle.stub.registered.informationReply = 'Copy again';
 

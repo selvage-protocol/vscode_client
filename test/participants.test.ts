@@ -133,9 +133,10 @@ import { resolve } from 'node:path';
 
 import { LiveSession } from './helpers/live-session.ts';
 import { sessionUrl } from '../src/engine/urls.ts';
-import { landStashedJoin, loadBundle, mirrorWindowDir, testStoragePath } from './helpers/bundle.ts';
+import { loadBundle, mirrorWindowDir, testStoragePath } from './helpers/bundle.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
 import { FakeServer } from './helpers/fake-server.ts';
+import { hostedRoom, joinAs, peerAt, testServer} from './helpers/seat.ts';
 import { options } from './helpers/session.ts';
 import { waitFor } from './helpers/wait.ts';
 
@@ -154,34 +155,14 @@ interface RoomSeat {
 
 /** A room with text in one path, and the bundle joined to it as `Bob`. */
 async function seat(t: TestContext): Promise<RoomSeat> {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  const host = await LiveSession.host(
-    server.wsBase,
-    'Ada',
-    options({ baseUrl: server.wsBase, displayName: 'Ada', reconnect: false }),
+  const { server, host, invite, roomId } = await hostedRoom(
+    t,
+    [PATH_A],
+    { [PATH_A]: TEXT_A },
+    (s) => options({ baseUrl: s.wsBase, displayName: 'Ada', reconnect: false }),
   );
-  await host.open(PATH_A);
-  host.insert(PATH_A, 0, TEXT_A);
-  const invite = host.inviteUrl();
-  assert.ok(invite !== undefined, 'the host was given no invite link');
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({
-    subscriptions: [],
-    globalState: bundle.stub.globalState,
-    globalStorageUri: bundle.stub.Uri.file(storage),
-  });
-  t.after(() => {
-    bundle.deactivate();
-  });
-  t.after(async () => {
-    await host.disconnect();
-    await server.stop();
-  });
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, host.session().roomId, 'Bob');
-  const mirrorRoot = mirrorWindowDir(storage, host.session().roomId);
+  const { bundle, storage } = await joinAs(t, invite, roomId);
+  const mirrorRoot = mirrorWindowDir(storage, roomId);
   return {
     bundle,
     server,
@@ -199,20 +180,15 @@ async function peerIn(
   name: string,
   at: number,
 ): Promise<LiveSession> {
-  const peer = await LiveSession.join(
+  return peerAt(
+    t,
     seat_.invite,
     name,
+    PATH_A,
+    TEXT_A,
+    at,
     options({ baseUrl: seat_.server.wsBase, displayName: name, reconnect: false }),
   );
-  t.after(async () => {
-    await peer.disconnect();
-  });
-  await peer.open(PATH_A);
-  await waitFor(`the peer replica to hold ${PATH_A}`, () =>
-    (peer.text(PATH_A) === TEXT_A ? true : false),
-  );
-  peer.setSelection(PATH_A, { anchor: at, head: at });
-  return peer;
 }
 
 /** The view's provider, as activation registered it. */
@@ -799,10 +775,7 @@ function bundleExports(): {
 }
 
 test('a presence path outside the grant badges nothing, nowhere', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const bundle = loadBundle();
   bundle.stub.reset();
   const storage = testStoragePath(t);
@@ -863,10 +836,7 @@ test('a presence path outside the grant badges nothing, nowhere', async (t) => {
 });
 
 test('hosting an empty room retires the welcome row at once', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const bundle = loadBundle();
   bundle.stub.reset();
   bundle.activate({ subscriptions: [], globalState: bundle.stub.globalState });
