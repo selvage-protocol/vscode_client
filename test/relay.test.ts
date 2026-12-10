@@ -20,7 +20,7 @@ import * as Y from 'yjs';
 import { encodeKey, frameKey, mintSessionKey, seal } from '../src/engine/sealed.ts';
 import type { SessionKeypair } from '../src/engine/sealed.ts';
 import { MESSAGE_AWARENESS, encodeSyncStep1, encodeUpdate } from '../src/engine/sync.ts';
-import { MAX_INBOX_FRAMES, RelaySession, wireInvite } from '../src/engine/relay.ts';
+import { MAX_INBOX_BYTES, MAX_INBOX_FRAMES, RelaySession, wireInvite } from '../src/engine/relay.ts';
 import type { RelayEvent } from '../src/engine/relay.ts';
 import { isProtocolError } from '../src/engine/errors.ts';
 import { isTerminalCode } from '../src/engine/envelope.ts';
@@ -793,6 +793,60 @@ test('a flood past the inbox bound drops the connection rather than queueing it'
   await waitFor('the relay to report the drop', () =>
     events.some((event) => event.type === 'reconnecting'),
     { describe: () => events },
+  );
+});
+
+test('a flood past the inbox byte bound drops the connection rather than queueing it', async (t) => {
+  const { socket, join } = await handDriven(t);
+  const seated = join();
+  await attach(socket);
+  socket.deliver(seatReply());
+  const relay = await seated;
+  t.after(() => {
+    relay.disconnect();
+  });
+  const closesBefore = socket.closes;
+  // One synchronous burst of 1 MiB frames: the byte bound admits sixteen of them, so
+  // the seventeenth drops the connection long before the frame count bound is reached.
+  // The first frame is taken off the queue at once to be verified, so the bound is
+  // crossed one frame later.
+  const frame = new Uint8Array(1024 * 1024);
+  for (let index = 0; index < MAX_INBOX_BYTES / frame.byteLength + 2; index += 1) {
+    socket.deliverBinary(frame);
+  }
+  assert.equal(socket.closes, closesBefore + 1, 'the byte flood did not drop the connection');
+});
+
+test('a listener that throws does not stop the frame path', async (t) => {
+  const { socket, join } = await handDriven(t);
+  const attempt = join();
+  await attach(socket);
+  socket.deliver(seatReply());
+  const relay = await attempt;
+  t.after(() => {
+    relay.disconnect();
+  });
+  const seen: string[] = [];
+  relay.on((event) => {
+    if (event.type === 'failed') {
+      throw new Error('a listener that throws');
+    }
+  });
+  relay.on((event) => {
+    seen.push(event.type);
+  });
+  socket.deliver(fault('bad_message', 'a fault the throwing listener meets first'));
+  socket.deliver(
+    JSON.stringify({
+      v: 'selvage/2',
+      event: 'peer.joined',
+      params: { peer: { peer_id: 'p-two', display_name: 'Ada' } },
+    }),
+  );
+  await waitFor(
+    'the second listener to hear the fault and the join behind it',
+    () => seen.includes('failed') && seen.includes('peers'),
+    { describe: () => seen },
   );
 });
 
