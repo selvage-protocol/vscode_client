@@ -21,7 +21,7 @@ import { resolve } from 'node:path';
 import { MAX_GRANT_PATH_BYTES } from '../src/bridge/grant.ts';
 import { MAX_DISPLAY_NAME_UNITS, close } from '../src/engine/envelope.ts';
 import { MAX_LISTING_BYTES, MAX_LISTING_PATHS } from '../src/engine/limits.ts';
-import { MAX_PATH_BYTES } from '../src/engine/sealed.ts';
+import { MAX_PATH_BYTES, MAX_SEALED_FRAME_BYTES } from '../src/engine/sealed.ts';
 
 /** One bound as `schema/limits.json` carries it. */
 interface SpecLimit {
@@ -69,6 +69,11 @@ test('a listing is held to the bounds the specification publishes', () => {
   const limits = readLimits();
   assert.equal(MAX_LISTING_PATHS, valueIn(limits, 'listing_paths', 'paths'));
   assert.equal(MAX_LISTING_BYTES, valueInMiB(limits, 'listing_path_bytes_total'));
+});
+
+test('a sealed frame is held to the inbound frame bound the specification publishes', () => {
+  const limits = readLimits();
+  assert.equal(MAX_SEALED_FRAME_BYTES, valueInMiB(limits, 'inbound_frame'));
 });
 
 test('one path is held to the specification\'s byte bound', () => {
