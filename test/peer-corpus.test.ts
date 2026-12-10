@@ -162,6 +162,15 @@ async function replayFrameVector(
           );
           break;
         }
+        case 'expectIgnore': {
+          assertions += 1;
+          const verdict = await reader.read(frame(step));
+          assert.ok(
+            verdict.ignored,
+            `${where}: the reader did not ignore \`${String(step['frame'])}\``,
+          );
+          break;
+        }
         case 'expectPlaintext': {
           assertions += 1;
           const envelope = parseEnvelope(frame(step));
