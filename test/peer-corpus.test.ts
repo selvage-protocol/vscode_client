@@ -169,6 +169,7 @@ async function replayFrameVector(
             verdict.ignored,
             `${where}: the reader did not ignore \`${String(step['frame'])}\``,
           );
+          assert.equal(verdict.ok, false, `${where}: an ignored frame was applied`);
           break;
         }
         case 'expectPlaintext': {
