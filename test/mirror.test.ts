@@ -27,7 +27,7 @@ import {
 import { join, resolve } from 'node:path';
 import type * as vscode from 'vscode';
 
-import { FakeServer } from './helpers/fake-server.ts';
+import { testServer } from './helpers/seat.ts';
 import { waitFor } from './helpers/wait.ts';
 import { LiveSession } from './helpers/live-session.ts';
 import { MAX_GRANT_PATHS } from '../src/bridge/index.ts';
@@ -91,10 +91,7 @@ test('a listing materialises as empty files with the directories on the way', (t
 });
 
 test('a listing from a real room materialises', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const host = await LiveSession.host(server.wsBase, 'Ada', OPTIONS);
   t.after(async () => {
     await host.disconnect();

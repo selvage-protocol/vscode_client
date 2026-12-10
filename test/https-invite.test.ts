@@ -15,14 +15,10 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  BUNDLE as BUNDLE_PATH,
-  landStashedJoin,
-  loadBundle,
-  testStoragePath,
-} from './helpers/bundle.ts';
+import { BUNDLE as BUNDLE_PATH, landStashedJoin } from './helpers/bundle.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
 import { FakeServer } from './helpers/fake-server.ts';
+import { activated } from './helpers/seat.ts';
 import { waitFor } from './helpers/wait.ts';
 import { sessionUrl } from '../src/engine/index.ts';
 import { baseOf } from './helpers/base.ts';
@@ -66,20 +62,6 @@ function inviteHelpers(): {
   }
 }
 
-function activated(t: TestContext): { bundle: LoadedExtension; storage: string } {
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({
-    subscriptions: [],
-    globalState: bundle.stub.globalState,
-    globalStorageUri: bundle.stub.Uri.file(storage),
-  });
-  t.after(() => {
-    bundle.deactivate();
-  });
-  return { bundle, storage };
-}
 
 /**
  * A second live window: a new module, so its session state starts empty while the
