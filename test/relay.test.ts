@@ -20,7 +20,7 @@ import * as Y from 'yjs';
 import { encodeKey, frameKey, mintSessionKey, seal } from '../src/engine/sealed.ts';
 import type { SessionKeypair } from '../src/engine/sealed.ts';
 import { MESSAGE_AWARENESS, encodeSyncStep1, encodeUpdate } from '../src/engine/sync.ts';
-import { MAX_INBOX_FRAMES, RelaySession, wireInvite } from '../src/engine/relay.ts';
+import { MAX_INBOX_BYTES, MAX_INBOX_FRAMES, RelaySession, wireInvite } from '../src/engine/relay.ts';
 import type { RelayEvent } from '../src/engine/relay.ts';
 import { isProtocolError } from '../src/engine/errors.ts';
 import { isTerminalCode } from '../src/engine/envelope.ts';
@@ -93,6 +93,56 @@ test('a page link with one room and token still rewrites and joins, an unknown p
     assert.equal(read.invite.socketUrl, 'wss://example.org/session?room=r-1&token=t&who=you');
     assert.equal(read.invite.room, 'r-1');
     assert.equal(read.invite.token, 't');
+  }
+});
+
+test('a generated page link round-trips, and a generated repeat of its room or token is refused', () => {
+  // One deterministic generator, in the shape editing.test.ts uses, so the cases are the same
+  // every run and no new dependency joins the tree for them.
+  let state = 0x5eed >>> 0;
+  const rand = (): number => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789-_';
+  const word = (): string => {
+    let out = '';
+    const length = 1 + Math.floor(rand() * 12);
+    for (let i = 0; i < length; i++) {
+      out += alphabet[Math.floor(rand() * alphabet.length)];
+    }
+    return out;
+  };
+  const hosts = ['example.org', 'edit.example', '127.0.0.1:9999'];
+  for (let i = 0; i < 120; i++) {
+    const room = word();
+    const token = word();
+    const host = hosts[Math.floor(rand() * hosts.length)];
+    const pageScheme = rand() < 0.5 ? 'https' : 'http';
+    const wireScheme = pageScheme === 'https' ? 'wss' : 'ws';
+    const extra = rand() < 0.5 ? '&who=you' : '';
+    const query = `room=${encodeURIComponent(room)}&token=${encodeURIComponent(token)}${extra}`;
+    const page = `${pageScheme}://${host}/?${query}${FRAGMENT}`;
+    const read = parseInvite(wireInvite(page));
+    assert.equal(read.ok, true, `generated page link was refused: ${page}`);
+    if (!read.ok) {
+      continue;
+    }
+    assert.equal(read.invite.room, room, page);
+    assert.equal(read.invite.token, token, page);
+
+    // The bug this pins: the rewrite must not collapse a repeat into its first value, or
+    // parseInvite never sees the repeat it has to refuse.
+    const duplicateName = rand() < 0.5 ? 'room' : 'token';
+    const again = duplicateName === 'room' ? `${room}-again` : `${token}-again`;
+    const dupPage = `${pageScheme}://${host}/?${query}&${duplicateName}=${encodeURIComponent(again)}${FRAGMENT}`;
+    const dupRead = parseInvite(wireInvite(dupPage));
+    assert.ok(!dupRead.ok, `repeated ${duplicateName} was accepted for ${dupPage}`);
+    if (!dupRead.ok) {
+      assert.equal(dupRead.reason, `the invite names \`${duplicateName}\` twice`, dupPage);
+    }
+
+    assert.equal(read.invite.socketUrl, `${wireScheme}://${host}/session?${query}`, page);
   }
 });
 
@@ -743,6 +793,60 @@ test('a flood past the inbox bound drops the connection rather than queueing it'
   await waitFor('the relay to report the drop', () =>
     events.some((event) => event.type === 'reconnecting'),
     { describe: () => events },
+  );
+});
+
+test('a flood past the inbox byte bound drops the connection rather than queueing it', async (t) => {
+  const { socket, join } = await handDriven(t);
+  const seated = join();
+  await attach(socket);
+  socket.deliver(seatReply());
+  const relay = await seated;
+  t.after(() => {
+    relay.disconnect();
+  });
+  const closesBefore = socket.closes;
+  // One synchronous burst of 1 MiB frames: the byte bound admits sixteen of them, so
+  // the seventeenth drops the connection long before the frame count bound is reached.
+  // The first frame is taken off the queue at once to be verified, so the bound is
+  // crossed one frame later.
+  const frame = new Uint8Array(1024 * 1024);
+  for (let index = 0; index < MAX_INBOX_BYTES / frame.byteLength + 2; index += 1) {
+    socket.deliverBinary(frame);
+  }
+  assert.equal(socket.closes, closesBefore + 1, 'the byte flood did not drop the connection');
+});
+
+test('a listener that throws does not stop the frame path', async (t) => {
+  const { socket, join } = await handDriven(t);
+  const attempt = join();
+  await attach(socket);
+  socket.deliver(seatReply());
+  const relay = await attempt;
+  t.after(() => {
+    relay.disconnect();
+  });
+  const seen: string[] = [];
+  relay.on((event) => {
+    if (event.type === 'failed') {
+      throw new Error('a listener that throws');
+    }
+  });
+  relay.on((event) => {
+    seen.push(event.type);
+  });
+  socket.deliver(fault('bad_message', 'a fault the throwing listener meets first'));
+  socket.deliver(
+    JSON.stringify({
+      v: 'selvage/2',
+      event: 'peer.joined',
+      params: { peer: { peer_id: 'p-two', display_name: 'Ada' } },
+    }),
+  );
+  await waitFor(
+    'the second listener to hear the fault and the join behind it',
+    () => seen.includes('failed') && seen.includes('peers'),
+    { describe: () => seen },
   );
 });
 

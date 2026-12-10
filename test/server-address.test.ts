@@ -17,9 +17,10 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BUNDLE as BUNDLE_PATH, loadBundle, testStoragePath } from './helpers/bundle.ts';
+import { BUNDLE as BUNDLE_PATH } from './helpers/bundle.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
 import { FakeServer } from './helpers/fake-server.ts';
+import { activated as activatedWindow } from './helpers/seat.ts';
 import { waitFor } from './helpers/wait.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -61,18 +62,7 @@ function addressHelpers(): {
 }
 
 function activated(t: TestContext): LoadedExtension {
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({
-    subscriptions: [],
-    globalState: bundle.stub.globalState,
-    globalStorageUri: bundle.stub.Uri.file(storage),
-  });
-  t.after(() => {
-    bundle.deactivate();
-  });
-  return bundle;
+  return activatedWindow(t).bundle;
 }
 
 /** A second live window: a new module, so its session state starts empty. */

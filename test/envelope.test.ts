@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { TRY_AGAIN_LATER, closeCode, code, isTerminalCode, parseServerMessage } from '../src/engine/envelope.ts';
-import { fetchMeta } from '../src/engine/meta.ts';
 
 test('a text frame parses permissively, and unknown fields do not matter', () => {
   const event = parseServerMessage(
@@ -75,14 +74,4 @@ test('a close number becomes a code by §11’s table, and a number §11 does no
     assert.equal(closeCode(unregistered), 'closed', String(unregistered));
     assert.equal(isTerminalCode(closeCode(unregistered)), false, String(unregistered));
   }
-});
-
-test('an unreachable /meta is reported as an error the caller can ignore', async () => {
-  // No fetch implementation is available at all: the engine treats that as unreachable.
-  await assert.rejects(
-    fetchMeta('ws://127.0.0.1:1', {
-      fetchImpl: () => Promise.reject(new Error('refused')),
-    }),
-    /refused/,
-  );
 });

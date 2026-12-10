@@ -30,7 +30,7 @@ import {
 import type { SessionUrl } from '../src/engine/index.ts';
 import type { WebSocketLike } from '../src/engine/transport.ts';
 import { baseOf } from './helpers/base.ts';
-import { FakeServer } from './helpers/fake-server.ts';
+import { testServer } from './helpers/seat.ts';
 
 test('a base is read into the one spelling every consumer is written in', () => {
   // The reading is what the URL parser read, not the text as written: an address a link or a
@@ -119,10 +119,7 @@ test('the base a session URL is taken apart into is the one the engine dials', (
 });
 
 test('a host address spelled without the `//` dials and reads /meta as one server', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const dialled: string[] = [];
   const metaReads: string[] = [];
   const engine = await LiveSession.host(
@@ -150,10 +147,7 @@ test('a host address spelled without the `//` dials and reads /meta as one serve
 });
 
 test('an invite pasted without the `//` joins on the server it names', async (t) => {
-  const server = await FakeServer.start({ keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 } });
-  t.after(async () => {
-    await server.stop();
-  });
+  const server = await testServer(t);
   const host = await LiveSession.host(server.wsBase, 'Ada');
   t.after(async () => {
     await host.disconnect();

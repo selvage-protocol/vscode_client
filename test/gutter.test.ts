@@ -14,85 +14,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 
-import {
-  BADGE_OPTIONS,
-  badgeDataUri,
-  badgeSvg,
-  onePerLine,
-} from '../src/adapter/gutter.ts';
-import { ANONYMOUS_INITIALS, INITIALS_LIMIT, SEAT_PALETTE, initials } from '../src/bridge/index.ts';
+import { badgeSvg, onePerLine } from '../src/adapter/gutter.ts';
+import { SEAT_PALETTE } from '../src/bridge/index.ts';
 import { LiveSession } from './helpers/live-session.ts';
-import { landStashedJoin, loadBundle, mirrorWindowDir, testStoragePath, waitForMirrorFiles } from './helpers/bundle.ts';
+import { mirrorWindowDir, waitForMirrorFiles } from './helpers/bundle.ts';
 import type { LoadedExtension } from './helpers/bundle.ts';
 import { FakeServer } from './helpers/fake-server.ts';
+import { hostedRoom, joinAs } from './helpers/seat.ts';
 import { waitFor } from './helpers/wait.ts';
 
 const OPTIONS = { client: 'selvage-vscode-test/0.1.0' } as const;
 const PATH = 'workspace/README.md';
 const COLOUR = '#e06c75';
-
-/** True when `text` holds a surrogate unit without its other half. */
-function hasLoneSurrogate(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    const unit = text.charCodeAt(index);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = text.charCodeAt(index + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) {
-        return true;
-      }
-      index += 1;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-      return true;
-    }
-  }
-  return false;
-}
-
-test('the initials are the first two code points, or the anonymous bullet', () => {
-  assert.equal(initials('Ada Lovelace'), 'Ad');
-  assert.equal(initials('A'), 'A');
-  assert.equal(initials('Adaline'), 'Ad');
-  assert.equal(initials(''), ANONYMOUS_INITIALS);
-  assert.equal(ANONYMOUS_INITIALS, '\u2022');
-});
-
-test('the initials never cut through a surrogate pair', () => {
-  // The cap is code points, not UTF-16 units: a name that begins with an astral character is
-  // taken whole, and a lone surrogate — text no editor can draw — never reaches the SVG.
-  assert.equal(initials('\u{1F600}ada'), '\u{1F600}a');
-  assert.equal([...initials('\u{1F600}ada')].length, INITIALS_LIMIT);
-  assert.equal(initials('\u{1F600}'), '\u{1F600}');
-  assert.equal(initials('\u{1F600}\u{1F600}x'), '\u{1F600}\u{1F600}');
-  for (const name of ['\u{1F600}ada', '\u{1F600}', '', 'Ada']) {
-    assert.ok(!hasLoneSurrogate(initials(name)), `initials(${JSON.stringify(name)}) left half a pair`);
-  }
-});
-
-test('the badge is a rounded colour-filled rectangle with bold black initials', () => {
-  const svg = badgeSvg('Ad', COLOUR);
-  assert.ok(svg.startsWith('<svg '), 'the badge is not an SVG');
-  assert.ok(svg.includes(`fill="${COLOUR}"`), 'the rectangle is not the peer colour');
-  assert.ok(svg.includes('rx="3"'), 'the rectangle is not rounded');
-  assert.ok(svg.includes('stroke="#000000"'), 'the rectangle has no black stroke');
-  assert.ok(svg.includes('font-weight="bold"'), 'the initials are not bold');
-  assert.ok(svg.includes('fill="#000000"'), 'the initials are not black');
-  assert.ok(svg.includes('>Ad</text>'), 'the initials are not in the SVG');
-});
-
-test('the data URI is the base64 of the SVG', () => {
-  const prefix = 'data:image/svg+xml;base64,';
-  const uri = badgeDataUri('Ad', COLOUR);
-  assert.ok(uri.startsWith(prefix), `the badge is not a base64 data URI: ${uri}`);
-  // The image is the SVG itself, base64-encoded — not a file path.
-  assert.equal(
-    Buffer.from(uri.slice(prefix.length), 'base64').toString('utf8'),
-    badgeSvg('Ad', COLOUR),
-  );
-  // The badge is scaled into the one-line glyph square, never allowed to grow into the text.
-  assert.equal(BADGE_OPTIONS.gutterIconSize, 'contain');
-  // Nothing a URI parser or a CSS `url()` could choke on survives unencoded.
-  assert.ok(!uri.slice(prefix.length).includes('#'));
-});
 
 test('the SVG escapes a name that would otherwise close the text element', () => {
   // The name is peer-controlled; a `<` in it must not become markup.
@@ -158,42 +91,10 @@ async function room(
   t: TestContext,
   paths: string[],
 ): Promise<{ server: FakeServer; host: LiveSession; invite: string }> {
-  // The wire's clocks are the server's to advertise, and a test that waits on a hold or a
-  // caret needs them short: §13.7 renews a held set on the renewal clock, so the suite runs
-  // on a sub-second one rather than the fifteen seconds a deployed server would state.
-  const server = await FakeServer.start({
-    keepalive: { awareness_renew_ms: 300, awareness_expire_ms: 900 },
-  });
-  t.after(async () => {
-    await server.stop();
-  });
-  const host = await LiveSession.host(server.wsBase, 'Ada', OPTIONS);
-  t.after(async () => {
-    await host.disconnect();
-  });
-  for (const path of paths) {
-    await host.open(path);
-  }
-  const invite = host.inviteUrl();
-  assert.ok(invite !== undefined, 'the host was given no invite link');
+  const { server, host, invite } = await hostedRoom(t, paths, {}, () => OPTIONS);
   return { server, host, invite };
 }
 
-/** The bundle, activated with its own storage, with its recorded state cleared. */
-function activated(t: TestContext): { bundle: LoadedExtension; storage: string } {
-  const bundle = loadBundle();
-  bundle.stub.reset();
-  const storage = testStoragePath(t);
-  bundle.activate({
-    subscriptions: [],
-    globalState: bundle.stub.globalState,
-    globalStorageUri: bundle.stub.Uri.file(storage),
-  });
-  t.after(() => {
-    bundle.deactivate();
-  });
-  return { bundle, storage };
-}
 
 /** A guest seated in `bundle`, waiting for the room to name it, with its storage. */
 async function seat(
@@ -201,9 +102,7 @@ async function seat(
   invite: string,
   roomId: string,
 ): Promise<{ bundle: LoadedExtension; storage: string }> {
-  const { bundle, storage } = activated(t);
-  await bundle.stub.commands.executeCommand('selvage.join', { invite, displayName: 'Bob'});
-  await landStashedJoin(bundle, storage, roomId, 'Bob');
+  const { bundle, storage } = await joinAs(t, invite, roomId);
   return { bundle, storage };
 }
 

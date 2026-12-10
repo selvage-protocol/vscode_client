@@ -57,8 +57,7 @@ job_client() {
   local system
   system=$(nix eval --raw --impure --expr builtins.currentSystem)
   # The guard around a workflow's `dry_run` input reads `.github/workflows`, so none of the suites
-  # below covers it. The flake check also runs the retry-precondition suite, with Node and the
-  # flake's Python supplying the PyYAML that `ci.yml` installs.
+  # below covers it. The flake check supplies the checker with its Python.
   say "client: the release workflow's dry_run gating"
   nix build ".#checks.${system}.dry-run-gating" --no-link --print-build-logs
   say "client: install"

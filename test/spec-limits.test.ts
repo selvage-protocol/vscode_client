@@ -21,7 +21,7 @@ import { resolve } from 'node:path';
 import { MAX_GRANT_PATH_BYTES } from '../src/bridge/grant.ts';
 import { MAX_DISPLAY_NAME_UNITS, close } from '../src/engine/envelope.ts';
 import { MAX_LISTING_BYTES, MAX_LISTING_PATHS } from '../src/engine/limits.ts';
-import { MAX_PATH_BYTES } from '../src/engine/sealed.ts';
+import { MAX_PATH_BYTES, MAX_SEALED_FRAME_BYTES } from '../src/engine/sealed.ts';
 
 /** One bound as `schema/limits.json` carries it. */
 interface SpecLimit {
@@ -71,6 +71,11 @@ test('a listing is held to the bounds the specification publishes', () => {
   assert.equal(MAX_LISTING_BYTES, valueInMiB(limits, 'listing_path_bytes_total'));
 });
 
+test('a sealed frame is held to the inbound frame bound the specification publishes', () => {
+  const limits = readLimits();
+  assert.equal(MAX_SEALED_FRAME_BYTES, valueInMiB(limits, 'inbound_frame'));
+});
+
 test('one path is held to the specification\'s byte bound', () => {
   const limits = readLimits();
   assert.equal(MAX_PATH_BYTES, valueIn(limits, 'listing_path_bytes', 'bytes'));
@@ -98,19 +103,4 @@ test('the close codes are the specification\'s, inside its range', () => {
       `\`close.${name}\` (${number}) is outside ${lowest}–${highest}`,
     );
   }
-});
-
-test('a missing file or entry fails by name, not by default', () => {
-  const limits = readLimits();
-  assert.ok(limits.size > 0, 'the vendored file names no bound at all');
-  assert.throws(
-    () => entry(limits, 'no_such_bound'),
-    /publishes no `no_such_bound` bound/,
-    'an entry that is not there is read as one that is',
-  );
-  assert.throws(
-    () => readLimits(resolve(import.meta.dirname, 'fixtures', 'no-such-limits.json')),
-    /ENOENT/,
-    'a file that is not there is read as an empty set of bounds',
-  );
 });

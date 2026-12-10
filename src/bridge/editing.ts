@@ -2,8 +2,7 @@
  * The document policy: line endings, the smallest change between two texts, and the
  * comparison that stands in for an echo guard.
  *
- * All three are measured rather than chosen (`npm run test:spikes`,
- * `test/spikes/eol.test.ts` and `test/spikes/echo-guard.test.ts`). Two editors with
+ * All three are policy, measured rather than chosen. Two editors with
  * different line endings rewrite each other for ever unless the replica holds LF and the
  * adapter restores the document's own endings on render; a "this edit is mine" flag loses
  * or duplicates an edit depending on when the coalesced change event lands, while comparing
@@ -140,8 +139,9 @@ export function hasCarriageReturn(text: string): boolean {
  * `\r\n` before the offset is one code unit the replica does not have. Offsets stop at the
  * seam, and this is the seam.
  *
- * `carriageReturn` is `hasCarriageReturn(bufferText)` when it is left out, so every call is
- * exactly the scan below; passing it is what makes a document with no `\r` in it free.
+ * `carriageReturn` is `hasCarriageReturn(bufferText)` when it is left out; passing it is what
+ * makes a document with no `\r` in it free. With a `\r` present the conversions count pairs
+ * from the index below rather than walking code unit to code unit.
  */
 export function toReplicaOffset(
   bufferText: string,
@@ -156,14 +156,30 @@ export function toReplicaOffset(
     const end = Math.min(Math.ceil(bufferOffset), bufferText.length);
     return end > 0 ? end : 0;
   }
-  let replica = 0;
-  for (let index = 0; index < bufferOffset && index < bufferText.length; index += 1) {
-    if (bufferText[index] === '\r' && bufferText[index + 1] === '\n') {
-      index += 1;
-    }
-    replica += 1;
+  // The effective offset the old walk counted to: `Math.ceil` for the reasons above, clamped
+  // to the text. A `\r\n` pair before it counts once, and only a pair that ends before it is
+  // the pair the walk stepped over — one that starts at the last counted code unit is still
+  // being counted when the walk stops, pair and all.
+  const wanted = Math.ceil(bufferOffset);
+  const limit = wanted > 0 ? Math.min(wanted, bufferText.length) : 0;
+  if (limit <= 1) {
+    return limit;
   }
-  return replica;
+  // Every `\r\n` that starts before the last counted code unit saved the walk one step, so
+  // the replica offset is the limit less the count of those starts — a binary search over the
+  // starts the index below has reached, once it has been extended to the limit.
+  const starts = crlfStartsBefore(bufferText, limit - 1);
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] < limit - 1) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return limit - lo;
 }
 
 /** The inverse of `toReplicaOffset`: the buffer offset a replica offset lands on. */
@@ -176,19 +192,114 @@ export function toBufferOffset(
     const end = Math.min(Math.ceil(replicaOffset), bufferText.length);
     return end > 0 ? end : 0;
   }
-  let replica = 0;
-  let buffer = 0;
-  while (replica < replicaOffset && buffer < bufferText.length) {
-    if (bufferText[buffer] === '\r' && bufferText[buffer + 1] === '\n') {
-      buffer += 2;
-    } else {
-      buffer += 1;
-    }
-    replica += 1;
+  // The replica count the old walk stopped at, `Math.ceil` as above. Each pair among the
+  // first `replicas` costs the buffer one extra code unit, so the answer is the count plus
+  // the pairs whose own replica index — its start less the pairs before it — is below it.
+  const replicas = replicaOffset > 0 ? Math.ceil(replicaOffset) : 0;
+  if (replicas === 0) {
+    return 0;
   }
-  return buffer;
+  const entry = crlfEntry(bufferText);
+  // A pair counts only when its replica index (start less the pairs before it) is below
+  // `replicas`. Such a pair starts before replicas + pairs-before-it, and pairs-before-it
+  // is at most start/2, so every counting pair starts before 2 * replicas. Search only
+  // that window (plus one lookahead code unit), and stop as soon as the next pair's
+  // replica-index floor (scannedTo less the pairs found) reaches `replicas`.
+  if (!entry.complete && entry.scannedTo - entry.starts.length < replicas) {
+    const from = entry.scannedTo;
+    const windowEnd = Math.min(2 * replicas + 1, bufferText.length);
+    const window = bufferText.slice(from, windowEnd);
+    let at = window.indexOf('\r\n');
+    while (at !== -1) {
+      entry.starts.push(from + at);
+      entry.scannedTo = from + at + 2;
+      if (entry.scannedTo - entry.starts.length >= replicas) {
+        break;
+      }
+      at = window.indexOf('\r\n', at + 2);
+    }
+    if (at === -1) {
+      if (windowEnd >= bufferText.length) {
+        entry.complete = true;
+        entry.scannedTo = bufferText.length;
+      } else if (entry.scannedTo < 2 * replicas) {
+        // No pair starts in the window: resume at its end on a later request.
+        entry.scannedTo = 2 * replicas;
+      }
+    }
+  }
+  if (entry.complete && replicas >= bufferText.length - entry.starts.length) {
+    return bufferText.length;
+  }
+  let lo = 0;
+  let hi = entry.starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (entry.starts[mid] - mid < replicas) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return replicas + lo;
 }
 
+/**
+ * Where the `\r\n` pairs in a buffer start, for the conversions above.
+ *
+ * A burst of conversions runs against one buffer snapshot — a caret's two endpoints, then
+ * every peer cursor's — and strings are immutable, so the starts found for a text are the
+ * starts for that text however it arrives. One entry is kept, for the last text converted:
+ * a conversion against a different buffer replaces it, and the day's second document starts
+ * its own index. The index is extended only as far as a conversion reads, by `indexOf`
+ * jumps from pair to pair rather than code unit to code unit, so a small offset pays for
+ * the pairs before it and nothing after them, and a later, larger offset resumes where the
+ * last one stopped. The walk the conversions replace rescanned from the start on every
+ * call, which is the cost `scripts/bench-perf.mjs` measures.
+ */
+interface CrlfIndex {
+  text: string;
+  starts: number[];
+  scannedTo: number;
+  complete: boolean;
+}
+
+let lastCrlfIndex: CrlfIndex | undefined;
+
+function crlfEntry(bufferText: string): CrlfIndex {
+  if (lastCrlfIndex?.text !== bufferText) {
+    lastCrlfIndex = { text: bufferText, starts: [], scannedTo: 0, complete: false };
+  }
+  return lastCrlfIndex;
+}
+
+/** The index for `bufferText`, extended until every pair starting before `bufferEnd` is in it. */
+function crlfStartsBefore(bufferText: string, bufferEnd: number): number[] {
+  const entry = crlfEntry(bufferText);
+  if (entry.complete || entry.scannedTo >= bufferEnd) {
+    return entry.starts;
+  }
+  // Search only the prefix this conversion reads. An unbounded indexOf would scan to the
+  // next pair however far past bufferEnd it starts, so a near-start offset on a long line
+  // paid for the whole line. The window is searched once here, and scannedTo resumes
+  // from where it ends.
+  const from = entry.scannedTo;
+  const windowEnd = Math.min(bufferEnd + 1, bufferText.length);
+  const window = bufferText.slice(from, windowEnd);
+  let at = window.indexOf('\r\n');
+  while (at !== -1) {
+    entry.starts.push(from + at);
+    entry.scannedTo = from + at + 2;
+    at = window.indexOf('\r\n', at + 2);
+  }
+  if (windowEnd >= bufferText.length) {
+    entry.complete = true;
+    entry.scannedTo = bufferText.length;
+  } else if (entry.scannedTo < bufferEnd) {
+    entry.scannedTo = bufferEnd;
+  }
+  return entry.starts;
+}
 /**
  * Whether a buffer already holds what this replica holds — the echo guard.
  *

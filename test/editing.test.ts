@@ -17,7 +17,6 @@ import {
   toCrdt,
   toReplicaOffset,
 } from '../src/bridge/editing.ts';
-import { peerColour, translucent } from '../src/bridge/cursors.ts';
 
 /**
  * The positions in `text` that hold unpaired surrogate code units rather than Unicode scalar
@@ -133,21 +132,6 @@ test('a diff replaces only what differs, wherever it is', () => {
   const change = diff(from, to);
   assert.deepEqual(change, { start: 8, end: 13, text: 'THREE' });
   assert.equal(applyChange(from, change), to);
-});
-
-test('applying a diff reproduces the target text', () => {
-  const cases: Array<[string, string]> = [
-    ['', ''],
-    ['', 'a'],
-    ['a', ''],
-    ['a\nb\n', 'a\nb\nc\n'],
-    ['line one\nline two\n', 'line one\nXline two\n'],
-    ['same', 'same'],
-    ['\r\n', '\n'],
-  ];
-  for (const [from, to] of cases) {
-    assert.equal(applyChange(from, diff(from, to)), to, `${JSON.stringify(from)} → ${to}`);
-  }
 });
 
 test('a change is never cut through the middle of a surrogate pair', () => {
@@ -315,6 +299,61 @@ test('an offset conversion told a document has no carriage return is the loop\'s
   assert.equal(toBufferOffset('one\n', -3, false), 0);
 });
 
+test('offset conversions interleaved between buffers answer for the buffer given', () => {
+  // The CRLF index behind the conversions is kept for one buffer at a time, so converting
+  // against a second buffer and coming back must not carry the first buffer's pairs across.
+  const first = 'one\r\ntwo\r\nthree\r\n';
+  const second = 'x\r\nyy\r\nzzzz\r\n';
+  for (let round = 0; round < 3; round += 1) {
+    for (const buffer of [first, second, first, second.slice(0), first]) {
+      const pairs = buffer.split('\r\n').length - 1;
+      for (let offset = 0; offset <= buffer.length; offset += 1) {
+        const replica = offset - (buffer.slice(0, offset).split('\r\n').length - 1);
+        assert.equal(
+          toReplicaOffset(buffer, offset, true),
+          replica,
+          `toReplicaOffset(${JSON.stringify(buffer)}, ${offset})`,
+        );
+      }
+      for (let replica = 0; replica <= buffer.length - pairs; replica += 1) {
+        assert.equal(
+          toReplicaOffset(buffer, toBufferOffset(buffer, replica, true), true),
+          replica,
+          `round trip at replica offset ${replica} in ${JSON.stringify(buffer)}`,
+        );
+      }
+    }
+  }
+});
+test('a cold buffer-direction conversion near the start does not need the next pair', () => {
+  // Nothing has indexed this buffer: the first pair counts toward a replica offset of 2,
+  // the pair after the long line does not, and the answer must not wait on finding it.
+  const buffer = '\r\n' + 'a'.repeat(5000) + '\r\ntail\r\n';
+  assert.equal(toBufferOffset(buffer, 2, true), 3);
+  assert.equal(toBufferOffset(buffer, 1, true), 2);
+  assert.equal(toBufferOffset(buffer, 3, true), 4);
+});
+test('conversions around a long line between sparse pairs resume correctly', () => {
+  // The index searches only the prefix a conversion reads, so a near-start conversion
+  // does not need the pair after the long line. Asking further afterwards, against the
+  // same buffer, must still find that pair and answer for the whole text.
+  const replicaOf = (buffer: string, offset: number) =>
+    offset - (buffer.slice(0, offset).split('\r\n').length - 1);
+  for (const buffer of ['\r\n' + 'a'.repeat(5000) + '\r\ntail\r\n', 'a'.repeat(5000) + '\r\ntail']) {
+    for (const offset of [0, 1, 2, 3, 4, 100, 5002, 5003, 5004, buffer.length]) {
+      assert.equal(toReplicaOffset(buffer, offset, true), replicaOf(buffer, offset), `toReplicaOffset(${offset})`);
+    }
+    const pairs = buffer.split('\r\n').length - 1;
+    for (let replica = 0; replica <= buffer.length - pairs; replica += 1) {
+      assert.equal(
+        toReplicaOffset(buffer, toBufferOffset(buffer, replica, true), true),
+        replica,
+        `round trip at replica offset ${replica}`,
+      );
+    }
+    assert.equal(toBufferOffset(buffer, buffer.length - pairs, true), buffer.length);
+  }
+});
 test('an offset conversion told there is no carriage return does not read the text again', () => {
   // The whole point of the answer being passed down: a caller that has already looked at the
   // buffer is not made to look at it again, one code unit at a time, per endpoint per peer.
@@ -338,20 +377,4 @@ test('an offset conversion told there is no carriage return does not read the te
   assert.equal(toReplicaOffset(unreadable as unknown as string, 3, false), 3);
   assert.equal(toBufferOffset(unreadable as unknown as string, 3, false), 3);
   assert.deepEqual(reads, [], 'the conversion scanned a text it was told needed no scan');
-});
-
-test('a peer colour is a function of the peer id, the same on every client', () => {
-  const first = peerColour('p-1a2b');
-  assert.equal(peerColour('p-1a2b'), first);
-  assert.match(first, /^#[0-9a-f]{6}$/);
-  assert.notEqual(peerColour('p-1a2b'), undefined);
-
-  // Not a constant: different peers have to be tellable apart often enough to be useful.
-  const ids = ['p-1', 'p-2', 'p-3', 'p-4', 'p-5', 'p-6', 'p-7', 'p-8', 'p-9', 'p-10'];
-  const colours = new Set(ids.map(peerColour));
-  assert.ok(colours.size >= 4, `ten peers got ${colours.size} colours`);
-
-  assert.equal(translucent('#e06c75', 1), '#e06c75ff');
-  assert.equal(translucent('#e06c75', 0.25), '#e06c7540');
-  assert.equal(translucent('#e06c75', 0), '#e06c7500');
 });

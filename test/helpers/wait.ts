@@ -86,18 +86,6 @@ export async function waitForPeer(
   });
 }
 
-/** Waits until `engine` sees awareness from a peer with this display name. */
-export async function waitForPresence(
-  engine: { presence(): Presence[] },
-  displayName: string,
-): Promise<Presence> {
-  return waitFor(`presence from ${displayName}`, () => {
-    const presence = engine
-      .presence()
-      .find((candidate) => candidate.peer?.display_name === displayName);
-    return presence ?? false;
-  });
-}
 
 /**
  * Waits until a peer's published selection resolves, in this engine's replica, to offsets

@@ -14,6 +14,8 @@ import { nodeCrypto } from '../src/node/crypto.ts';
 import {
   DROP_REASONS,
   MAX_PATH_BYTES,
+  MAX_MARKS,
+  MAX_SEALED_FRAME_BYTES,
   Reader,
   associatedData,
   authentic,
@@ -648,6 +650,35 @@ test('the payload a frame carries is read as its own kind, or not at all', () =>
   assert.equal(readPayload(2, text({ closing: true })), undefined);
 });
 
+test('a plaintext past the sealed frame bound is not sealed', async () => {
+  const now = await room();
+  const base = {
+    roomId: ROOM,
+    frameKey: now.frameKey,
+    kind: 3,
+    epoch: 0,
+    counter: 1,
+    nonce: new Uint8Array(12).fill(9),
+    signer: now.peer,
+  };
+  assert.equal(
+    await seal(nodeCrypto, base, new Uint8Array(MAX_SEALED_FRAME_BYTES + 1)),
+    undefined,
+    'a plaintext over the bound encodes larger still',
+  );
+  // Just under it, the envelope overhead decides: a plaintext at the bound minus the
+  // overhead seals, and one whose encoded form crosses it does not.
+  const near = await seal(nodeCrypto, base, new Uint8Array(MAX_SEALED_FRAME_BYTES - 512));
+  assert.ok(near !== undefined && near.length <= MAX_SEALED_FRAME_BYTES, 'a frame under the bound seals');
+  // Fifty bytes under the plaintext bound the encoded form is already over it (the envelope
+  // overhead is about 107 bytes), so the encoded-length refusal is what fires here.
+  assert.equal(
+    await seal(nodeCrypto, base, new Uint8Array(MAX_SEALED_FRAME_BYTES - 50)),
+    undefined,
+    'a frame whose encoded form crosses the bound is not sealed',
+  );
+});
+
 test('every reason the read reports is one §6.1 names', () => {
   assert.deepEqual(DROP_REASONS, [
     'bad_envelope',
@@ -661,4 +692,39 @@ test('every reason the read reports is one §6.1 names', () => {
     'stale_issued',
     'unauthorised_content',
   ]);
+});
+
+test('a hold set past the listing ceiling is cut where the seal would stop', async () => {
+  const now = await room();
+  const read = await reader(true);
+  // Paths of 4096 bytes each: the 4 MiB byte ceiling admits exactly 1024 of them, far
+  // under the 100000 path ceiling, so the byte bound is the one that cuts.
+  const wide = 'b'.repeat(MAX_PATH_BYTES);
+  const paths = Array.from({ length: 1500 }, () => wide);
+  const verdict = await read.read(await holds(now.peer, 1, paths));
+  assert.ok(verdict.ok, 'the holds frame applies');
+  const kept = [...read.holds.values()][0] ?? [];
+  assert.equal(kept.length, 1024);
+});
+
+test('replay marks for uncommitted keys are capped, committed marks never pruned', async () => {
+  const now = await room();
+  const read = await reader(true);
+  // A committed guest's mark first, from an ordinary holds frame.
+  assert.ok((await read.read(await holds(now.peer, 1, ['a']))).ok, 'the guest holds apply');
+  const guestId = hex((await nodeCrypto.sha256(now.peer.public)).slice(0, 8));
+  assert.ok(read.marks.has(guestId), 'the committed mark is held');
+  // Announcements from fresh uncommitted keys: each leaves a mark and commits nothing.
+  for (let index = 0; index < MAX_MARKS + 16; index += 1) {
+    const material = new Uint8Array(KEY_BYTES);
+    material[0] = index & 0xff;
+    material[1] = (index >> 8) & 0xff;
+    material[2] = 200;
+    const keypair = (await mintSessionKey(nodeCrypto, material)) as SessionKeypair;
+    const announcement = await frame(keypair, 4, 1, text({ key: encodeKey(keypair.public) }));
+    const verdict = await read.read(announcement);
+    assert.ok(verdict.ok, `announcement ${index} applies`);
+  }
+  assert.ok(read.marks.size <= MAX_MARKS, 'the cap holds');
+  assert.ok(read.marks.has(guestId), 'the committed mark survives pruning');
 });

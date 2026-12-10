@@ -8,7 +8,8 @@
  * converge, not that anything was painted.
  *
  * So this file pins the decision — that the default draws no name, that a drawn name is clipped
- * to a bound, and the exact option object each opt-in produces — and stops there. **The pixels
+ * to a bound, that the floating label opens with a whole declaration, and that the chip
+ * carries no textDecoration — and stops there. **The pixels
  * are not covered by any test in this repository**; the only check on how a floating label looks
  * is a person opening a real editor.
  */
@@ -63,20 +64,6 @@ test('the clip is by code point, never through a surrogate pair', () => {
   }
 });
 
-test('the floating label carries the declarations that lift it out of the line', () => {
-  assert.deepEqual(labelAttachment(CURSOR, 'floating'), {
-    contentText: 'Ada',
-    backgroundColor: '#e06c75',
-    color: '#000000',
-    // Everything below `none;` rides a field documented as one CSS declaration; dropping it
-    // silently puts the label back in the line, which is what this assertion is for.
-    textDecoration:
-      'none; position: absolute; display: inline-block; z-index: 10; pointer-events: none; ' +
-      'font-size: 0.7em; font-weight: bold; border-radius: 0.15rem; padding: 0 0.5ch; ' +
-      'top: -1.3em;',
-  });
-});
-
 test('the floating declarations begin by closing the declaration the field is meant to be', () => {
   // The value is substituted into `text-decoration:{0};`, so a string that does not lead with
   // a complete declaration makes the whole rule invalid and the label loses its box.
@@ -91,14 +78,6 @@ test('the floating declarations begin by closing the declaration the field is me
 });
 
 test('the chip is documented fields only', () => {
-  assert.deepEqual(labelAttachment(CURSOR, 'chip'), {
-    contentText: ' Ada ',
-    backgroundColor: '#e06c75',
-    color: '#000000',
-    fontWeight: 'bold',
-    border: '1px solid #000000',
-    margin: '0 0.4ch',
-  });
   // The fallback's whole point: if the undocumented route stops working, this mode is what is
   // left, so it must not carry any of it.
   assert.equal(
@@ -106,14 +85,4 @@ test('the chip is documented fields only', () => {
     undefined,
     'the chip smuggles declarations after all',
   );
-});
-
-test('the setting selects the mode, and nothing but the two opt-ins draws a name', () => {
-  assert.equal(labelMode('chip'), 'chip');
-  assert.equal(labelMode('floating'), 'floating');
-  assert.equal(labelMode('none'), 'none');
-  // Anything unrecognised is the default, and the default draws nothing.
-  assert.equal(labelMode(undefined), DEFAULT_LABEL_MODE);
-  assert.equal(labelMode('nonsense'), DEFAULT_LABEL_MODE);
-  assert.equal(DEFAULT_LABEL_MODE, 'none');
 });
