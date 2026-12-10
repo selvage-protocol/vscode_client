@@ -325,6 +325,35 @@ test('offset conversions interleaved between buffers answer for the buffer given
     }
   }
 });
+test('a cold buffer-direction conversion near the start does not need the next pair', () => {
+  // Nothing has indexed this buffer: the first pair counts toward a replica offset of 2,
+  // the pair after the long line does not, and the answer must not wait on finding it.
+  const buffer = '\r\n' + 'a'.repeat(5000) + '\r\ntail\r\n';
+  assert.equal(toBufferOffset(buffer, 2, true), 3);
+  assert.equal(toBufferOffset(buffer, 1, true), 2);
+  assert.equal(toBufferOffset(buffer, 3, true), 4);
+});
+test('conversions around a long line between sparse pairs resume correctly', () => {
+  // The index searches only the prefix a conversion reads, so a near-start conversion
+  // does not need the pair after the long line. Asking further afterwards, against the
+  // same buffer, must still find that pair and answer for the whole text.
+  const replicaOf = (buffer: string, offset: number) =>
+    offset - (buffer.slice(0, offset).split('\r\n').length - 1);
+  for (const buffer of ['\r\n' + 'a'.repeat(5000) + '\r\ntail\r\n', 'a'.repeat(5000) + '\r\ntail']) {
+    for (const offset of [0, 1, 2, 3, 4, 100, 5002, 5003, 5004, buffer.length]) {
+      assert.equal(toReplicaOffset(buffer, offset, true), replicaOf(buffer, offset), `toReplicaOffset(${offset})`);
+    }
+    const pairs = buffer.split('\r\n').length - 1;
+    for (let replica = 0; replica <= buffer.length - pairs; replica += 1) {
+      assert.equal(
+        toReplicaOffset(buffer, toBufferOffset(buffer, replica, true), true),
+        replica,
+        `round trip at replica offset ${replica}`,
+      );
+    }
+    assert.equal(toBufferOffset(buffer, buffer.length - pairs, true), buffer.length);
+  }
+});
 test('an offset conversion told there is no carriage return does not read the text again', () => {
   // The whole point of the answer being passed down: a caller that has already looked at the
   // buffer is not made to look at it again, one code unit at a time, per endpoint per peer.
