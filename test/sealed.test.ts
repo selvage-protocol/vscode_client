@@ -670,6 +670,13 @@ test('a plaintext past the sealed frame bound is not sealed', async () => {
   // overhead seals, and one whose encoded form crosses it does not.
   const near = await seal(nodeCrypto, base, new Uint8Array(MAX_SEALED_FRAME_BYTES - 512));
   assert.ok(near !== undefined && near.length <= MAX_SEALED_FRAME_BYTES, 'a frame under the bound seals');
+  // Fifty bytes under the plaintext bound the encoded form is already over it (the envelope
+  // overhead is about 107 bytes), so the encoded-length refusal is what fires here.
+  assert.equal(
+    await seal(nodeCrypto, base, new Uint8Array(MAX_SEALED_FRAME_BYTES - 50)),
+    undefined,
+    'a frame whose encoded form crosses the bound is not sealed',
+  );
 });
 
 test('every reason the read reports is one §6.1 names', () => {
