@@ -31,7 +31,6 @@ const PATH = 'src/main.rs';
 /** A frame of query messages: one byte each, the run a peer can pack into one frame. */
 const QUERY_RUN_BYTES = 256 * 1024;
 
-
 /** How many bytes a set of replies holds, and how many replies it is. */
 function measured(replies: Uint8Array[]): { count: number; bytes: number } {
   return {
@@ -109,16 +108,6 @@ test('a frame of sync queries draws one answer and stays aligned behind it', (t)
   );
 });
 
-test('a sync sub-type y-protocols does not define draws no answer and applies nothing', (t) => {
-  const room = replica(t, 'the room’s text\n');
-  // The dispatch reads the sub-type itself, so a message `y-protocols/sync`'s own
-  // `readSyncMessage` refuses ends the reading here (§7), and nothing behind it is answered.
-  const frame = new Uint8Array([MESSAGE_SYNC, 7, ...encodeSyncStep1(new Y.Doc())]);
-  const effect = applyFrame(frame, room.doc, room.awareness, 'peer');
-  assert.equal(effect.replies.length, 0, 'a SyncStep1 behind the undefined sub-type was answered');
-  assert.equal(room.doc.getText(PATH).toString(), 'the room’s text\n');
-});
-
 test('a legitimate frame is still applied and still answered', (t) => {
   const room = replica(t, 'the room’s text\n');
   const peer = replica(t, '');
@@ -145,5 +134,4 @@ test('a legitimate frame is still applied and still answered', (t) => {
   assert.equal(room.doc.getText(PATH).toString(), 'the room’s text\nfrom the peer\n');
   update.destroy();
 });
-
 

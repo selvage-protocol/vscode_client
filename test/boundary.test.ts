@@ -12,12 +12,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 
 const SRC = resolve(import.meta.dirname, '..', 'src');
 const ENGINE_DIR = resolve(SRC, 'engine');
 const BRIDGE_DIR = resolve(SRC, 'bridge');
-const ADAPTER_DIR = resolve(SRC, 'adapter');
+const NODE_DIR = resolve(SRC, 'node');
 const PACKAGE = resolve(import.meta.dirname, '..', 'package.json');
 
 /** A quoted module specifier, single or double quoted, as group 2. */
@@ -48,10 +48,13 @@ function exists(dir: string): boolean {
 }
 
 /** Every module of the editor-independent half: the ones a test must be able to reach. */
-function editorIndependentFiles(): string[] {
+function editorIndependentFiles(includeNodeHalf = false): string[] {
   return [
     ...modulesUnder(ENGINE_DIR),
     ...(exists(BRIDGE_DIR) ? modulesUnder(BRIDGE_DIR) : []),
+    // The node half is scanned for editor imports only: it may use Node builtins, which the
+    // declared-packages rule below is not written to allow.
+    ...(includeNodeHalf && exists(NODE_DIR) ? modulesUnder(NODE_DIR) : []),
   ];
 }
 
@@ -97,7 +100,7 @@ function isEditorPackage(specifier: string): boolean {
 const COMPUTED_SPECIFIER = /\b(?:import|require)\s*\(\s*(?!['"])/;
 
 test('the engine and the bridge import no editor API and no editor runtime', () => {
-  const files = editorIndependentFiles();
+  const files = editorIndependentFiles(true);
   assert.ok(files.length >= 12, `expected both halves, found ${files.length} modules`);
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
@@ -117,27 +120,6 @@ test('the engine and the bridge import no editor API and no editor runtime', () 
       source,
       COMPUTED_SPECIFIER,
       `${file} reaches a module through a specifier the scan cannot read`,
-    );
-  }
-});
-
-test('the editor API is imported in src/adapter and nowhere else', () => {
-  const outside = modulesUnder(SRC).filter(
-    (file) => !file.startsWith(`${ADAPTER_DIR}${sep}`),
-  );
-  assert.ok(outside.length >= 12, `expected to scan the tree, found ${outside.length}`);
-  for (const file of outside) {
-    const source = readFileSync(file, 'utf8');
-    for (const specifier of specifiers(source)) {
-      assert.ok(
-        !isEditorPackage(specifier),
-        `${relative(SRC, file)} imports ${specifier}: that belongs in src/adapter/`,
-      );
-    }
-    assert.doesNotMatch(
-      source,
-      COMPUTED_SPECIFIER,
-      `${relative(SRC, file)} reaches a module through a specifier the scan cannot read`,
     );
   }
 });

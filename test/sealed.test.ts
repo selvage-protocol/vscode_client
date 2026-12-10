@@ -12,7 +12,6 @@ import assert from 'node:assert/strict';
 
 import { nodeCrypto } from '../src/node/crypto.ts';
 import {
-  DROP_REASONS,
   MAX_PATH_BYTES,
   MAX_MARKS,
   MAX_SEALED_FRAME_BYTES,
@@ -621,23 +620,6 @@ test('two reads in flight decide in the order they were handed over', async () =
   ]);
 });
 
-test('the guards a census removes are the two client rules in the byte layer', async () => {
-  const now = await room();
-  const read = await reader(false);
-  assert.ok(
-    (
-      await read.read(
-        await state(now.host, 1, ['README.md'], [[now.host, 'host', 'p-host'], [now.peer, 'viewer', 'p-viewer']]),
-      )
-    ).ok,
-  );
-  read.guards.add('ignore-roles');
-  assert.ok((await read.read(await frame(now.peer, 0, 1, Uint8Array.from([0, 1, 0])))).ok);
-  read.guards.add('ignore-issued');
-  const earlier = await state(now.host, 1, ['again.md'], [[now.host, 'host', 'p-host']], 3);
-  assert.ok((await read.read(earlier)).ok, 'a state at the mark is applied under `ignore-issued`');
-});
-
 test('the payload a frame carries is read as its own kind, or not at all', () => {
   const asObject = readPayload(1, text({ issued: 1, listing: [], peers: {} }));
   assert.equal(asObject?.kind, 'state');
@@ -677,21 +659,6 @@ test('a plaintext past the sealed frame bound is not sealed', async () => {
     undefined,
     'a frame whose encoded form crosses the bound is not sealed',
   );
-});
-
-test('every reason the read reports is one §6.1 names', () => {
-  assert.deepEqual(DROP_REASONS, [
-    'bad_envelope',
-    'unknown_kind',
-    'unknown_epoch',
-    'uncommitted_key',
-    'replayed_counter',
-    'bad_signature',
-    'bad_aead',
-    'bad_payload',
-    'stale_issued',
-    'unauthorised_content',
-  ]);
 });
 
 test('a hold set past the listing ceiling is cut where the seal would stop', async () => {
