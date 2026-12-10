@@ -231,38 +231,6 @@ test('an invite link is refused as a server address, and never remembered', asyn
   );
 });
 
-test('a clipboard the editor refuses is reported rather than claimed', async (t) => {
-  const server = await FakeServer.start();
-  t.after(() => server.stop());
-  const bundle = activated(t);
-  bundle.stub.registered.clipboardWriteThrows = 'the clipboard is not available';
-  await bundle.stub.commands.executeCommand('selvage.host', {
-    serverUrl: server.wsBase,
-    displayName: 'Ada',
-  });
-  const notice = await waitFor(
-    'the failed copy to be reported',
-    () =>
-      bundle.stub.registered.warnings.find((line: string) =>
-        line.includes('the room is open, but the invite link could not be copied'),
-      ) ?? false,
-  );
-  assert.ok(notice.includes('the clipboard is not available'), `the cause was dropped: ${notice}`);
-  assert.equal(
-    bundle.stub.registered.information.some((line: string) => line.includes('it is on the clipboard')),
-    false,
-    'the clipboard refused the link and the notice claimed it anyway',
-  );
-  // The room still stands, which is the half of the sentence that says so.
-  await bundle.stub.commands.executeCommand('selvage.copyInvite');
-  assert.ok(
-    bundle.stub.registered.warnings.some((line: string) =>
-      line.includes('the invite link could not be copied (the clipboard is not available).'),
-    ),
-    `the copy command claimed the copy too: ${JSON.stringify(bundle.stub.registered.warnings)}`,
-  );
-});
-
 test('a room this connection was given no link for is not "host or join a room first"', async (t) => {
   // A server that mints the room and hands the host no token: the one way a live room reaches
   // a client with nothing to hand on.

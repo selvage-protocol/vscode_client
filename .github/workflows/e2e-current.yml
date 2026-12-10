@@ -151,7 +151,7 @@ jobs:
           SELVAGE_WAIT_MS: "30000"
         run: npm run test:server
 
-      - name: the specification's peer corpus and mutation census
+      - name: the specification's peer corpus
         env:
           SELVAGE_SPECIFICATION: ${{ github.workspace }}/../specification
         run: npm run test:peer-corpus

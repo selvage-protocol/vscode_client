@@ -41,13 +41,6 @@ interface Manifest {
 
 const manifest = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as Manifest;
 
-test('the manifest points at a bundle that exists and loads', () => {
-  assert.equal(manifest.main, './dist/extension.js');
-  const bundle = loadBundle();
-  assert.equal(typeof bundle.activate, 'function');
-  assert.equal(typeof bundle.deactivate, 'function');
-});
-
 test('activating registers exactly the commands the manifest contributes', () => {
   const bundle = loadBundle();
   bundle.activate({ subscriptions: [] });

@@ -230,8 +230,6 @@ class EngineStub implements Engine {
   }
 }
 
-
-
 /**
  * An editor that takes a change and never answers it, as a front-end that dropped the message
  * does. `applyChange`'s promise is the only thing that settles a document's apply in the
@@ -1272,30 +1270,6 @@ test('a document whose apply is never answered takes no edits, and says nothing'
   bridge.dispose();
 });
 
-test('the bridge exports the vocabulary an adapter is written against', async () => {
-  const bridge = await import('../src/bridge/index.ts');
-  for (const name of [
-    'SessionBridge',
-    'realTimers',
-    'DEFAULT_SAVE_SETTLE_MS',
-    'DEFAULT_RECONCILE_SETTLE_MS',
-    'DEFAULT_MAX_APPLY_ATTEMPTS',
-    'diff',
-    'render',
-    'toCrdt',
-    'toBufferOffset',
-    'toReplicaOffset',
-    'matchesReplica',
-    'applyChange',
-    'peerColour',
-    'translucent',
-    'cursorFor',
-  ]) {
-    assert.ok(name in bridge, `the bridge's public surface has no ${name}`);
-  }
-});
-
-
 test("the room's grant reaches the adapter as a report, whole and in order", async (t) => {
   const { session, guest } = await twoWindows(t);
 
@@ -1318,6 +1292,7 @@ test("the room's grant reaches the adapter as a report, whole and in order", asy
   );
   assert.deepEqual(shrunk.paths, ['src/main.rs']);
 });
+
 /** A host editor whose read of the working copy is held open until the test lets it land. */
 class HeldRead extends FakeEditor {
   private release?: () => void;

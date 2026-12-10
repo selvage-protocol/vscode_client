@@ -11,7 +11,7 @@ registries after propagation before announcing availability.
 Merge the candidate with green [CI](../.github/workflows/ci.yml) and
 [integration](../.github/workflows/e2e-current.yml) checks. Public workspace
 contracts compare the candidate's fixtures and pins against the specification.
-Integration runs the real-server suites, peer corpus and mutation census, and
+Integration runs the real-server suites, the peer corpus, and
 two real editor windows at the declared `engines.vscode` floor on PRs. Weekly
 and manual integration runs use `stable` to detect upstream editor changes.
 These are automated checks, not a human acceptance claim.

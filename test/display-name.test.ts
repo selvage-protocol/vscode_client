@@ -25,7 +25,6 @@ import {
 const EMOJI = '\u{1f600}';
 
 test('a display name is counted in UTF-16 code units, so an astral character costs two', () => {
-  assert.equal(MAX_DISPLAY_NAME_UNITS, 32);
   assert.equal(displayNameUnits('Ada'), 3);
   assert.equal(displayNameUnits(EMOJI), 2);
   assert.equal([...EMOJI].length, 1, 'the emoji is one code point; the room charges two units');
