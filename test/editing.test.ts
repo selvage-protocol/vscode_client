@@ -299,6 +299,32 @@ test('an offset conversion told a document has no carriage return is the loop\'s
   assert.equal(toBufferOffset('one\n', -3, false), 0);
 });
 
+test('offset conversions interleaved between buffers answer for the buffer given', () => {
+  // The CRLF index behind the conversions is kept for one buffer at a time, so converting
+  // against a second buffer and coming back must not carry the first buffer's pairs across.
+  const first = 'one\r\ntwo\r\nthree\r\n';
+  const second = 'x\r\nyy\r\nzzzz\r\n';
+  for (let round = 0; round < 3; round += 1) {
+    for (const buffer of [first, second, first, second.slice(0), first]) {
+      const pairs = buffer.split('\r\n').length - 1;
+      for (let offset = 0; offset <= buffer.length; offset += 1) {
+        const replica = offset - (buffer.slice(0, offset).split('\r\n').length - 1);
+        assert.equal(
+          toReplicaOffset(buffer, offset, true),
+          replica,
+          `toReplicaOffset(${JSON.stringify(buffer)}, ${offset})`,
+        );
+      }
+      for (let replica = 0; replica <= buffer.length - pairs; replica += 1) {
+        assert.equal(
+          toReplicaOffset(buffer, toBufferOffset(buffer, replica, true), true),
+          replica,
+          `round trip at replica offset ${replica} in ${JSON.stringify(buffer)}`,
+        );
+      }
+    }
+  }
+});
 test('an offset conversion told there is no carriage return does not read the text again', () => {
   // The whole point of the answer being passed down: a caller that has already looked at the
   // buffer is not made to look at it again, one code unit at a time, per endpoint per peer.
