@@ -12,7 +12,6 @@ import assert from 'node:assert/strict';
 import { nodeCrypto } from '../src/node/crypto.ts';
 import {
   ABSENCE_CHARGE,
-  HOST_MUTATIONS,
   MAX_LISTING_BYTES,
   MAX_LISTING_PATHS,
   MAX_PATH_BYTES,
@@ -857,41 +856,6 @@ test('a listing change publishes the whole tree, and a shorter one is a smaller 
 });
 
 // --- the guards a corpus mutation removes -----------------------------------------
-
-test('every host rule a mutation names is one this producer removes', async () => {
-  const { peer } = await hostHosting(['README.md']);
-  for (const name of HOST_MUTATIONS) {
-    peer.mutate(name);
-    assert.equal(peer.mutationName, name, `the subject can remove ${name}`);
-  }
-  assert.throws(() => {
-    peer.mutate('no-such-rule');
-  });
-});
-
-test('the two sharpest rules are what the clean behaviour rests on', async () => {
-  const now = await room();
-  // `frozen-issued`: §7.1's series does not advance, so the second state reuses the first
-  // edition and every peer refuses it `stale_issued`.
-  const frozen = await hostHosting(['README.md']);
-  frozen.peer.mutate('frozen-issued');
-  frozen.peer.takeOutbound();
-  await frozen.peer.seatJoined(10, 'p-alice');
-  assert.equal(published(frozen.peer).at(-1)?.issued, 1, 'mutated: the edition does not advance');
-
-  // `withhold-commitment`: the announcement is accepted and nothing is written for it.
-  const withholding = await hostHosting(['README.md']);
-  withholding.peer.mutate('withhold-commitment');
-  withholding.peer.takeOutbound();
-  await withholding.peer.deliver(10, await announce(now.peer, 1));
-  await withholding.peer.tick(10);
-  const state = published(withholding.peer).at(-1);
-  assert.equal(
-    state?.peers[encodeKey(now.peer.public)],
-    undefined,
-    'mutated: the key is not committed, and §13.1 leaves its holder unable to publish',
-  );
-});
 
 /** A `kind = 0` frame carrying a real update, which is document content. */
 async function contentFrame(

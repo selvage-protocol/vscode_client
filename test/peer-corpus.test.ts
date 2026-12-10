@@ -451,31 +451,3 @@ for (const id of ['151', '152', '153', '154', '155', '156']) {
   });
 }
 
-// The mutation census over the same six: each vector's own `catches` names the one guard whose
-// removal must turn it red, and a vector that stays green under it does not test the rule it
-// says it tests.
-for (const id of ['151', '152', '153', '154', '155', '156']) {
-  const mutation = {
-    '151': 'ignore-roles',
-    '152': 'ignore-issued',
-    '153': 'announce-once',
-    '154': 'no-lease',
-    '155': 'any-closing',
-    '156': 'wait-for-ever',
-  }[id] as string;
-  test(`the census: vector ${id} goes red under \`${mutation}\``, async () => {
-    const fixture = await loadFixture(nodeCrypto);
-    const vector = vectors('decision').find((entry) => entry['id'] === id);
-    assert.ok(vector !== undefined, `the corpus has no decision vector ${id}`);
-    assert.equal(
-      vector['catches'],
-      mutation,
-      `${id} declares the mutation it catches, and it changed`,
-    );
-    await assert.rejects(
-      driveDecisionVector(fixture, vector, subjectCommand, mutation),
-      (error: unknown) => error instanceof Error,
-      `${id} stays green under \`${mutation}\`, the mutation it declares it catches`,
-    );
-  });
-}

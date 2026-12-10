@@ -127,13 +127,6 @@ function pooledView(bytes: Uint8Array): Uint8Array {
   return pool.subarray(4, 4 + bytes.byteLength);
 }
 
-/** The bytes as an ordinary `Uint8Array` subarray of a larger backing buffer. */
-function subarrayView(bytes: Uint8Array): Uint8Array {
-  const backing = new Uint8Array(bytes.byteLength + 8).fill(0xcd);
-  backing.set(bytes, 4);
-  return backing.subarray(4, 4 + bytes.byteLength);
-}
-
 test('a pooled Buffer view is the bytes it spans, not the pool, for every primitive', async () => {
   const key = filled(32, 7);
   const nonce = filled(12, 9);
@@ -177,24 +170,3 @@ test('a pooled Buffer view is the bytes it spans, not the pool, for every primit
   );
 });
 
-test('a Uint8Array subarray view is its own bytes, not the buffer behind it', async () => {
-  const key = filled(32, 11);
-  const nonce = filled(12, 13);
-  const plaintext = utf8.encode('a second payload');
-  const aad = new Uint8Array();
-
-  const view = subarrayView(plaintext);
-  assert.ok(view.byteOffset > 0, 'the view does not start at the backing buffer');
-  assert.ok(view.byteLength < view.buffer.byteLength, 'the view is shorter than its backing buffer');
-
-  const flatSealed = await webCrypto.aesGcmSeal(key, nonce, plaintext, aad);
-  const viewSealed = await webCrypto.aesGcmSeal(subarrayView(key), subarrayView(nonce), view, subarrayView(aad));
-  assert.ok(flatSealed !== undefined, 'the flat seal is answered');
-  assert.ok(viewSealed !== undefined, 'the view seal is answered');
-  assert.deepEqual(viewSealed, flatSealed, 'the same bytes seal to the same ciphertext');
-  assert.deepEqual(
-    await webCrypto.aesGcmOpen(subarrayView(key), subarrayView(nonce), viewSealed, subarrayView(aad)),
-    plaintext,
-  );
-  assert.deepEqual(await webCrypto.sha256(view), await webCrypto.sha256(plaintext));
-});

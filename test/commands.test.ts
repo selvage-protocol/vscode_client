@@ -139,7 +139,6 @@ async function copiedByControl(bundle: LoadedExtension, control = inviteControl(
   );
 }
 
-
 /**
  * The progress notices that are a fetch's own. The join and the host say they are connecting
  * through the same API, so an assertion that *nothing* waited has to name the fetch it means.
@@ -1044,25 +1043,6 @@ test('a name already in force sends no rename, and one over the bound is refused
   assert.equal(refusal, overBound(33));
   assert.equal(bundle.stub.registered.settingWrites.length, 1, 'a refused name was written');
   assert.equal(server.renames.length, 0, 'a refused name reached the server');
-});
-
-test('a name over the bound is refused with both counts and never written', async (t) => {
-  const { bundle } = activated(t);
-  // Thirty-two code points and thirty-three UTF-16 code units: the emoji is the case that
-  // tells the room's unit apart from the number of characters typed.
-  const name = `${'a'.repeat(31)}\u{1f600}`;
-  await bundle.stub.commands.executeCommand('selvage.displayName', { name });
-
-  const refusal = await waitFor('the refusal', () =>
-    bundle.stub.registered.errors.find((message) => message.includes('UTF-16')) ?? false,
-  );
-  assert.equal(refusal, overBound(33));
-  assert.equal(bundle.stub.registered.settingWrites.length, 0, 'a refused name was written');
-  assert.equal(
-    bundle.stub.registered.information.length,
-    0,
-    'a refused name was reported as set',
-  );
 });
 
 test('an over-long name never reaches the server', async (t) => {

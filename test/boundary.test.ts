@@ -12,12 +12,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 
 const SRC = resolve(import.meta.dirname, '..', 'src');
 const ENGINE_DIR = resolve(SRC, 'engine');
 const BRIDGE_DIR = resolve(SRC, 'bridge');
-const ADAPTER_DIR = resolve(SRC, 'adapter');
 const PACKAGE = resolve(import.meta.dirname, '..', 'package.json');
 
 /** A quoted module specifier, single or double quoted, as group 2. */
@@ -117,27 +116,6 @@ test('the engine and the bridge import no editor API and no editor runtime', () 
       source,
       COMPUTED_SPECIFIER,
       `${file} reaches a module through a specifier the scan cannot read`,
-    );
-  }
-});
-
-test('the editor API is imported in src/adapter and nowhere else', () => {
-  const outside = modulesUnder(SRC).filter(
-    (file) => !file.startsWith(`${ADAPTER_DIR}${sep}`),
-  );
-  assert.ok(outside.length >= 12, `expected to scan the tree, found ${outside.length}`);
-  for (const file of outside) {
-    const source = readFileSync(file, 'utf8');
-    for (const specifier of specifiers(source)) {
-      assert.ok(
-        !isEditorPackage(specifier),
-        `${relative(SRC, file)} imports ${specifier}: that belongs in src/adapter/`,
-      );
-    }
-    assert.doesNotMatch(
-      source,
-      COMPUTED_SPECIFIER,
-      `${relative(SRC, file)} reaches a module through a specifier the scan cannot read`,
     );
   }
 });

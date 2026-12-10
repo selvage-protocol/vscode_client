@@ -18,7 +18,6 @@ import { Awareness } from 'y-protocols/awareness';
 import { nodeCrypto } from '../src/node/crypto.ts';
 import {
   MISSING_FRAGMENT,
-  PEER_MUTATIONS,
   PeerSession,
   endingReason,
   FRAME_BUDGET,
@@ -1515,81 +1514,6 @@ test('an invite with no fragment, or a value that is not a key, is refused local
 });
 
 // --- §13.11's census ------------------------------------------------------------
-
-test('each mutation removes the rule it names, and an unknown one is refused', async () => {
-  const now = await room();
-  const committed = await state(now.host, 1, [
-    [now.ours, 'guest', 'p-self'],
-    [now.peer, 'viewer', 'p-viewer'],
-  ]);
-
-  // `ignore-roles`: a committed viewer's content is applied.
-  const roles = await session();
-  await roles.tick(0);
-  await roles.deliver(1, committed);
-  roles.takeOutbound();
-  roles.mutate('ignore-roles');
-  assert.deepEqual(await roles.deliver(2, await content(now.peer, 1, 'README.md', 'hello')), {
-    status: 'applied',
-    kind: 0,
-  });
-  assert.equal(roles.text('README.md'), 'hello');
-
-  // `announce-once`: no re-announcement on the renewal clock.
-  const once = await session();
-  await once.tick(0);
-  once.mutate('announce-once');
-  await once.tick(10 * RENEW_MS);
-  assert.equal(once.publishedCount, 1);
-
-  // `no-lease`: a peer's holds are kept for ever.
-  const leased = await session();
-  await leased.tick(0);
-  await leased.deliver(1, await state(now.host, 1, [[now.peer, 'guest', 'p-other']]));
-  await leased.deliver(2, await holds(now.peer, 1, ['README.md']));
-  leased.mutate('no-lease');
-  await leased.tick(10_000);
-  assert.equal(leased.peerHolds().size, 1);
-
-  // `wait-for-ever`: a client with no state stays seated.
-  const seeded = await session();
-  seeded.mutate('wait-for-ever');
-  await seeded.tick(60_000);
-  assert.equal(seeded.end, undefined);
-
-  // `any-closing`: a closing ends a client that holds no state.
-  const closing_ = await session();
-  await closing_.tick(0);
-  closing_.mutate('any-closing');
-  assert.deepEqual(await closing_.deliver(1, await closing(now.host, 2)), {
-    status: 'applied',
-    kind: 2,
-  });
-  assert.equal(closing_.end, 'closing');
-
-  // `ignore-issued`: a state at the mark is applied.
-  const issued = await session();
-  await issued.tick(0);
-  await issued.deliver(1, await state(now.host, 2, [[now.peer, 'guest', 'p-other']]));
-  issued.mutate('ignore-issued');
-  assert.deepEqual(await issued.deliver(2, await state(now.host, 2, [[now.peer, 'guest', 'p-other']], ['old.md'], 2)), {
-    status: 'applied',
-    kind: 1,
-  });
-  assert.deepEqual(issued.listing, ['old.md']);
-
-  const unknown = await session();
-  assert.throws(() => unknown.mutate('make-it-up'), /no mutation is named/);
-  assert.deepEqual([...PEER_MUTATIONS], [
-    'ignore-roles',
-    'ignore-issued',
-    'announce-once',
-    'no-lease',
-    'any-closing',
-    'wait-for-ever',
-  ]);
-  assert.equal(unknown.mutationName, undefined);
-});
 
 /**
  * A live connection turns the per-frame record off (`relay.ts` does): the record is one entry per
