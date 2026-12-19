@@ -424,7 +424,7 @@
   },
   "dependencies": {
     "lib0": "0.2.121",
-    "ws": "8.23.3",
+    "ws": "8.23.4",
     "y-protocols": "1.0.7",
     "yjs": "13.6.33"
   },
@@ -435,7 +435,7 @@
     "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "overrides": {
     "@vscode/vsce": {
